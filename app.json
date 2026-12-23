@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "VHFresh",
+    "slug": "vhfresh",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/brand/logo-mark.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "vn.com.vhfresh.app"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#FFFFFF",
+        "foregroundImage": "./assets/brand/logo-mark.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "vn.com.vhfresh.app"
+    },
+    "web": {
+      "favicon": "./assets/brand/logo-mark.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-font",
+      "expo-image"
+    ],
+    "scheme": "vhfresh",
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

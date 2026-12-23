@@ -1,0 +1,197 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { router, useLocalSearchParams } from 'expo-router';
+import React, { useMemo, useState } from 'react';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { ProductCard } from '../components/ProductCard';
+import { CartButton, Empty } from '../components/ui';
+import { categories, minPrice, products } from '../data/catalog';
+import { useStore } from '../store/AppStore';
+import { colors, fonts } from '../theme';
+
+type Sort = 'relevant' | 'newest' | 'best' | 'price-asc' | 'price-desc';
+
+/** Bỏ dấu tiếng Việt để tìm "mat ong" ra "mật ong". */
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+
+export default function SearchScreen() {
+  const params = useLocalSearchParams<{ q?: string; category?: string; tag?: string; sort?: string }>();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const { state, dispatch, cartCount } = useStore();
+  const [input, setInput] = useState(params.q ?? '');
+  const [query, setQuery] = useState(params.q ?? '');
+  const [category, setCategory] = useState<string | undefined>(params.category);
+  const [sort, setSort] = useState<Sort>(params.sort === 'flash' ? 'best' : 'relevant');
+  const [onlyFlash] = useState(params.sort === 'flash');
+  const [tag] = useState(params.tag);
+  const showResults = !!(query || category || tag || onlyFlash);
+
+  const results = useMemo(() => {
+    const q = norm(query.trim());
+    let list = products.filter((p) => {
+      if (category && p.categoryId !== category) return false;
+      if (tag && !p.tags?.includes(tag)) return false;
+      if (onlyFlash && !p.flashSale) return false;
+      if (q) {
+        const hay = norm(`${p.name} ${p.description} ${categories.find((c) => c.id === p.categoryId)?.name}`);
+        return q.split(/\s+/).every((w) => hay.includes(w));
+      }
+      return true;
+    });
+    if (sort === 'best') list = [...list].sort((a, b) => b.sold - a.sold);
+    if (sort === 'newest') list = [...list].sort((a, b) => Number(!!b.tags?.includes('new')) - Number(!!a.tags?.includes('new')));
+    if (sort === 'price-asc') list = [...list].sort((a, b) => minPrice(a) - minPrice(b));
+    if (sort === 'price-desc') list = [...list].sort((a, b) => minPrice(b) - minPrice(a));
+    return list;
+  }, [query, category, sort, tag, onlyFlash]);
+
+  const submit = (q = input) => {
+    setInput(q);
+    setQuery(q);
+    dispatch({ type: 'search/add', q });
+  };
+
+  const cardW = (width - 28) / 2;
+  const title = onlyFlash ? 'Flash Sale' : tag === 'freeship' ? 'Freeship' : category ? categories.find((c) => c.id === category)?.name : undefined;
+  const suggestions = ['mật ong', 'dầu dừa', 'bột nêm chay', 'nước mắm chay', 'đường mía', 'dầu gội bồ kết'];
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        <Pressable onPress={() => router.back()} hitSlop={10}>
+          <Ionicons name="arrow-back" size={24} color={colors.green700} />
+        </Pressable>
+        <View style={styles.inputWrap}>
+          <Ionicons name="search" size={18} color={colors.ink3} />
+          <TextInput
+            autoFocus={!showResults}
+            value={input}
+            onChangeText={setInput}
+            onSubmitEditing={() => submit()}
+            returnKeyType="search"
+            placeholder={title ? `Tìm trong ${title}` : 'Tìm sản phẩm…'}
+            placeholderTextColor={colors.ink3}
+            style={styles.input}
+          />
+          {input ? (
+            <Pressable onPress={() => setInput('')} hitSlop={8}>
+              <Ionicons name="close-circle" size={18} color={colors.ink3} />
+            </Pressable>
+          ) : null}
+        </View>
+        <Pressable style={styles.searchBtn} onPress={() => submit()}>
+          <Text style={styles.searchBtnText}>Tìm</Text>
+        </Pressable>
+        <CartButton count={cartCount} />
+      </View>
+
+      {!showResults ? (
+        <View style={{ padding: 14 }}>
+          {state.recentSearches.length ? (
+            <>
+              <View style={styles.rowHead}>
+                <Text style={styles.head}>Lịch sử tìm kiếm</Text>
+                <Pressable onPress={() => dispatch({ type: 'search/clear' })}>
+                  <Text style={styles.clear}>Xóa</Text>
+                </Pressable>
+              </View>
+              {state.recentSearches.map((s) => (
+                <Pressable key={s} style={styles.recent} onPress={() => submit(s)}>
+                  <Ionicons name="time-outline" size={16} color={colors.ink3} />
+                  <Text style={styles.recentText}>{s}</Text>
+                </Pressable>
+              ))}
+            </>
+          ) : null}
+          <Text style={[styles.head, { marginTop: 16 }]}>Gợi ý tìm kiếm</Text>
+          <View style={styles.chips}>
+            {suggestions.map((s) => (
+              <Pressable key={s} style={styles.chip} onPress={() => submit(s)}>
+                <Text style={styles.chipText}>{s}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={[styles.head, { marginTop: 16 }]}>Danh mục</Text>
+          <View style={styles.chips}>
+            {categories.map((c) => (
+              <Pressable key={c.id} style={styles.chip} onPress={() => setCategory(c.id)}>
+                <Text style={styles.chipText}>{c.name}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : (
+        <>
+          <View style={styles.sortBar}>
+            {(
+              [
+                ['relevant', 'Liên quan'],
+                ['newest', 'Mới nhất'],
+                ['best', 'Bán chạy'],
+              ] as const
+            ).map(([k, label]) => (
+              <Pressable key={k} style={styles.sortItem} onPress={() => setSort(k)}>
+                <Text style={[styles.sortText, sort === k && styles.sortActive]}>{label}</Text>
+              </Pressable>
+            ))}
+            <Pressable style={[styles.sortItem, { flexDirection: 'row', justifyContent: 'center' }]} onPress={() => setSort(sort === 'price-asc' ? 'price-desc' : 'price-asc')}>
+              <Text style={[styles.sortText, sort.startsWith('price') && styles.sortActive]}>Giá </Text>
+              <Ionicons
+                name={sort === 'price-asc' ? 'arrow-up' : sort === 'price-desc' ? 'arrow-down' : 'swap-vertical'}
+                size={14}
+                color={sort.startsWith('price') ? colors.green700 : colors.ink2}
+              />
+            </Pressable>
+          </View>
+          {category ? (
+            <View style={styles.filterRow}>
+              <Pressable style={styles.filterChip} onPress={() => setCategory(undefined)}>
+                <Text style={styles.filterText}>{categories.find((c) => c.id === category)?.name}</Text>
+                <Ionicons name="close" size={14} color={colors.green700} />
+              </Pressable>
+            </View>
+          ) : null}
+          <FlatList
+            data={results}
+            keyExtractor={(p) => p.id}
+            numColumns={2}
+            columnWrapperStyle={{ gap: 8, paddingHorizontal: 10 }}
+            contentContainerStyle={{ gap: 8, paddingVertical: 10 }}
+            renderItem={({ item }) => <ProductCard product={item} width={cardW} />}
+            ListEmptyComponent={<Empty icon="search-outline" title="Không tìm thấy sản phẩm" subtitle="Thử từ khóa khác hoặc bỏ bớt bộ lọc nhé." />}
+          />
+        </>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 10, backgroundColor: colors.white },
+  inputWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, height: 38, borderRadius: 8, borderWidth: 1, borderColor: colors.green600, paddingHorizontal: 10 },
+  input: { flex: 1, fontFamily: fonts.regular, fontSize: 14, color: colors.ink, paddingVertical: 0 },
+  searchBtn: { backgroundColor: colors.green700, borderRadius: 8, paddingHorizontal: 12, height: 38, justifyContent: 'center' },
+  searchBtnText: { color: colors.white, fontFamily: fonts.semibold },
+  rowHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  head: { fontFamily: fonts.semibold, fontSize: 14, color: colors.green800, marginBottom: 8 },
+  clear: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink3 },
+  recent: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, borderBottomWidth: 1, borderColor: colors.line },
+  recentText: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
+  chipText: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2 },
+  sortBar: { flexDirection: 'row', backgroundColor: colors.white, borderTopWidth: 1, borderColor: colors.line },
+  sortItem: { flex: 1, alignItems: 'center', paddingVertical: 12 },
+  sortText: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2 },
+  sortActive: { color: colors.green700, fontFamily: fonts.semibold },
+  filterRow: { flexDirection: 'row', paddingHorizontal: 10, paddingTop: 10 },
+  filterChip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.green50, borderColor: colors.green600, borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  filterText: { fontFamily: fonts.medium, fontSize: 12, color: colors.green700 },
+});

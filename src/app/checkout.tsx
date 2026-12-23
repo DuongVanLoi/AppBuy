@@ -1,0 +1,690 @@
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { Image } from "expo-image";
+import { router } from "expo-router";
+import React, { useMemo, useState } from "react";
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { Button, Empty, Tag } from "../components/ui";
+import {
+  FREESHIP_THRESHOLD,
+  getShop,
+  shippingMethods,
+  unitPrice,
+  voucherDiscount,
+  vouchers,
+} from "../data/catalog";
+import { PAYMENTS } from "../data/payments";
+import type { Order, PaymentMethod, Voucher } from "../data/types";
+import { useCartLines, useStore } from "../store/AppStore";
+import { colors, fonts } from "../theme";
+import { uid, vnd } from "../utils/format";
+
+export default function CheckoutScreen() {
+  const insets = useSafeAreaInsets();
+  const { state, dispatch } = useStore();
+  const { lines } = useCartLines();
+  const selected = lines.filter((l) => l.selected);
+  const address =
+    state.addresses.find((a) => a.isDefault) ?? state.addresses[0];
+
+  const [shipping, setShipping] = useState<Record<string, string>>({});
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [payment, setPayment] = useState<PaymentMethod>("cod");
+  const [platformVoucherId, setPlatformVoucherId] = useState<string | null>(
+    null,
+  );
+  const [picker, setPicker] = useState<
+    null | "voucher" | "payment" | { shipFor: string }
+  >(null);
+  const [placing, setPlacing] = useState(false);
+
+  const groups = useMemo(() => {
+    const map: Record<string, typeof selected> = {};
+    for (const l of selected) (map[l.product.shopId] ??= []).push(l);
+    return Object.entries(map).map(([shopId, items]) => {
+      const subtotal = items.reduce(
+        (s, l) => s + unitPrice(l.product, l.variant) * l.qty,
+        0,
+      );
+      const method = shippingMethods.find(
+        (m) => m.id === (shipping[shopId] ?? "fast"),
+      )!;
+      const shippingFee = subtotal >= FREESHIP_THRESHOLD ? 0 : method.fee;
+      // Voucher shop: tự áp dụng mã tốt nhất
+      const shopVoucher = vouchers
+        .filter((v) => v.shopId === shopId)
+        .map((v) => ({ v, d: voucherDiscount(v, subtotal, shippingFee) }))
+        .sort((a, b) => b.d - a.d)[0];
+      const shopDiscount = shopVoucher?.d ?? 0;
+      return {
+        shopId,
+        items,
+        subtotal,
+        method,
+        shippingFee,
+        shopVoucher: shopDiscount > 0 ? shopVoucher.v : undefined,
+        shopDiscount,
+      };
+    });
+  }, [selected, shipping]);
+
+  const merchandise = groups.reduce((s, g) => s + g.subtotal, 0);
+  const shippingTotal = groups.reduce((s, g) => s + g.shippingFee, 0);
+  const shopDiscountTotal = groups.reduce((s, g) => s + g.shopDiscount, 0);
+  const platformVoucher = vouchers.find((v) => v.id === platformVoucherId);
+  const platformDiscount = platformVoucher
+    ? voucherDiscount(
+        platformVoucher,
+        merchandise - shopDiscountTotal,
+        shippingTotal,
+      )
+    : 0;
+  const total = Math.max(
+    0,
+    merchandise + shippingTotal - shopDiscountTotal - platformDiscount,
+  );
+
+  if (!selected.length) {
+    return (
+      <Empty
+        icon="bag-outline"
+        title="Chưa có sản phẩm nào được chọn"
+        action={{
+          title: "Về giỏ hàng",
+          onPress: () => router.replace("/cart"),
+        }}
+      />
+    );
+  }
+
+  const placeOrder = () => {
+    if (!address) {
+      router.push("/address-form");
+      return;
+    }
+    setPlacing(true);
+    const now = Date.now();
+    const base = merchandise - shopDiscountTotal || 1;
+    const orders: Order[] = groups.map((g) => {
+      const share = Math.round(
+        (platformDiscount * (g.subtotal - g.shopDiscount)) / base,
+      );
+      const discount = g.shopDiscount + share;
+      return {
+        id: uid("VH"),
+        shopId: g.shopId,
+        items: g.items.map((l) => ({
+          productId: l.productId,
+          variantId: l.variantId,
+          name: l.product.name,
+          variantName: l.variant.name,
+          image: l.product.images[0],
+          price: unitPrice(l.product, l.variant),
+          qty: l.qty,
+        })),
+        subtotal: g.subtotal,
+        shippingFee: g.shippingFee,
+        discount,
+        total: Math.max(0, g.subtotal + g.shippingFee - discount),
+        status: "pending",
+        payment,
+        shippingMethod: g.method.name,
+        address,
+        note: notes[g.shopId],
+        createdAt: now,
+        timeline: [{ status: "pending", at: now }],
+      };
+    });
+    dispatch({
+      type: "orders/place",
+      orders,
+      purchasedKeys: selected.map((l) => l.key),
+    });
+    router.replace({
+      pathname: "/order-success",
+      params: { total: String(total), count: String(orders.length), payment },
+    });
+  };
+
+  const platformOptions = vouchers.filter((v) => !v.shopId);
+  const pay = PAYMENTS.find((p) => p.id === payment)!;
+
+  return (
+    <View style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 110 }}>
+        {/* Địa chỉ */}
+        <Pressable
+          style={styles.address}
+          onPress={() =>
+            router.push(address ? "/addresses?pick=1" : "/address-form")
+          }
+        >
+          <Ionicons name="location" size={20} color={colors.honey} />
+          <View style={{ flex: 1 }}>
+            {address ? (
+              <>
+                <Text style={styles.addrName}>
+                  {address.name}{" "}
+                  <Text style={styles.addrPhone}>| {address.phone}</Text>
+                </Text>
+                <Text style={styles.addrText}>
+                  {address.detail}, {address.ward}, {address.district},{" "}
+                  {address.province}
+                </Text>
+              </>
+            ) : (
+              <Text style={[styles.addrName, { color: colors.honey }]}>
+                Thêm địa chỉ nhận hàng
+              </Text>
+            )}
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
+        </Pressable>
+        <View style={styles.stripe} />
+
+        {/* Các shop */}
+        {groups.map((g) => {
+          const shop = getShop(g.shopId)!;
+          return (
+            <View key={g.shopId} style={styles.block}>
+              <View style={styles.shopHead}>
+                {shop.isMall ? <Tag text="Mall" /> : null}
+                <Text style={styles.shopName}>{shop.name}</Text>
+              </View>
+              {g.items.map((l) => (
+                <View key={l.key} style={styles.item}>
+                  <Image
+                    source={l.product.images[0]}
+                    style={styles.img}
+                    contentFit="cover"
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.name} numberOfLines={1}>
+                      {l.product.name}
+                    </Text>
+                    <Text style={styles.variant}>{l.variant.name}</Text>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        justifyContent: "space-between",
+                        marginTop: 4,
+                      }}
+                    >
+                      <Text style={styles.price}>
+                        {vnd(unitPrice(l.product, l.variant))}
+                      </Text>
+                      <Text style={styles.qty}>x{l.qty}</Text>
+                    </View>
+                  </View>
+                </View>
+              ))}
+              {g.shopVoucher ? (
+                <View style={styles.line}>
+                  <Text style={styles.lineLabel}>Voucher của Shop</Text>
+                  <Text style={[styles.lineValue, { color: colors.honey }]}>
+                    -{vnd(g.shopDiscount)}
+                  </Text>
+                </View>
+              ) : null}
+              <Pressable
+                style={[styles.line, styles.shipBox]}
+                onPress={() => setPicker({ shipFor: g.shopId })}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.lineLabel, { color: colors.green700 }]}>
+                    Phương thức vận chuyển
+                  </Text>
+                  <Text style={styles.shipName}>
+                    {g.method.name}{" "}
+                    <Text style={styles.shipEta}>· {g.method.eta}</Text>
+                  </Text>
+                </View>
+                <Text style={styles.lineValue}>
+                  {g.shippingFee === 0 ? "Miễn phí" : vnd(g.shippingFee)}
+                </Text>
+                <Ionicons
+                  name="chevron-forward"
+                  size={16}
+                  color={colors.ink3}
+                />
+              </Pressable>
+              <View style={styles.line}>
+                <Text style={styles.lineLabel}>Lời nhắn</Text>
+                <TextInput
+                  placeholder="Lưu ý cho người bán…"
+                  placeholderTextColor={colors.ink3}
+                  value={notes[g.shopId] ?? ""}
+                  onChangeText={(t) => setNotes({ ...notes, [g.shopId]: t })}
+                  style={styles.note}
+                />
+              </View>
+              <View style={[styles.line, { justifyContent: "flex-end" }]}>
+                <Text style={styles.lineLabel}>
+                  Tổng ({g.items.reduce((s, l) => s + l.qty, 0)} sản phẩm):{" "}
+                </Text>
+                <Text style={[styles.price, { fontSize: 15 }]}>
+                  {vnd(g.subtotal + g.shippingFee - g.shopDiscount)}
+                </Text>
+              </View>
+            </View>
+          );
+        })}
+
+        {/* Voucher sàn */}
+        <Pressable
+          style={[styles.block, styles.line]}
+          onPress={() => setPicker("voucher")}
+        >
+          <Ionicons name="ticket-outline" size={20} color={colors.honey} />
+          <Text style={[styles.lineLabel, { flex: 1, color: colors.ink }]}>
+            Voucher VHFresh
+          </Text>
+          <Text
+            style={[
+              styles.lineValue,
+              platformDiscount > 0 && { color: colors.honey },
+            ]}
+          >
+            {platformVoucher
+              ? platformDiscount > 0
+                ? `-${vnd(platformDiscount)}`
+                : "Chưa đủ điều kiện"
+              : "Chọn hoặc nhập mã"}
+          </Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.ink3} />
+        </Pressable>
+
+        {/* Thanh toán */}
+        <Pressable
+          style={[styles.block, styles.line]}
+          onPress={() => setPicker("payment")}
+        >
+          <Ionicons name={pay.icon} size={20} color={colors.green700} />
+          <Text style={[styles.lineLabel, { flex: 1, color: colors.ink }]}>
+            Phương thức thanh toán
+          </Text>
+          <Text style={styles.lineValue} numberOfLines={1}>
+            {pay.id === "cod" ? "COD" : pay.name}
+          </Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.ink3} />
+        </Pressable>
+
+        {/* Chi tiết */}
+        <View style={[styles.block, { padding: 12, gap: 8 }]}>
+          <Text style={styles.shopName}>Chi tiết thanh toán</Text>
+          <SumRow label="Tổng tiền hàng" value={vnd(merchandise)} />
+          <SumRow label="Tổng phí vận chuyển" value={vnd(shippingTotal)} />
+          {shopDiscountTotal > 0 ? (
+            <SumRow
+              label="Voucher của Shop"
+              value={`-${vnd(shopDiscountTotal)}`}
+              accent
+            />
+          ) : null}
+          {platformDiscount > 0 ? (
+            <SumRow
+              label="Voucher VHFresh"
+              value={`-${vnd(platformDiscount)}`}
+              accent
+            />
+          ) : null}
+          <View
+            style={{
+              flexDirection: "row",
+              justifyContent: "space-between",
+              marginTop: 4,
+            }}
+          >
+            <Text style={[styles.shopName, { fontSize: 15 }]}>
+              Tổng thanh toán
+            </Text>
+            <Text style={[styles.price, { fontSize: 18 }]}>{vnd(total)}</Text>
+          </View>
+        </View>
+        <Text style={styles.terms}>
+          Nhấn “Đặt hàng” đồng nghĩa với việc bạn đồng ý tuân theo Điều khoản
+          VHFresh.
+        </Text>
+      </ScrollView>
+
+      <View style={[styles.bottom, { paddingBottom: insets.bottom + 8 }]}>
+        <View style={{ flex: 1, alignItems: "flex-end", marginRight: 12 }}>
+          <Text style={styles.lineLabel}>Tổng thanh toán</Text>
+          <Text style={[styles.price, { fontSize: 18 }]}>{vnd(total)}</Text>
+          {shopDiscountTotal + platformDiscount > 0 ? (
+            <Text
+              style={{
+                fontSize: 11,
+                color: colors.green700,
+                fontFamily: fonts.regular,
+              }}
+            >
+              Tiết kiệm {vnd(shopDiscountTotal + platformDiscount)}
+            </Text>
+          ) : null}
+        </View>
+        <Button
+          title={address ? "Đặt hàng" : "Thêm địa chỉ"}
+          onPress={placeOrder}
+          loading={placing}
+          style={{ paddingHorizontal: 28 }}
+        />
+      </View>
+
+      {/* Bộ chọn */}
+      <Modal
+        visible={picker !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPicker(null)}
+      >
+        <View style={{ flex: 1, justifyContent: "flex-end" }}>
+          <Pressable
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: "rgba(0,0,0,0.4)" },
+            ]}
+            onPress={() => setPicker(null)}
+          />
+          <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
+            {picker === "voucher" ? (
+              <>
+                <Text style={styles.sheetTitle}>Chọn Voucher VHFresh</Text>
+                <VoucherOption
+                  v={null}
+                  active={platformVoucherId === null}
+                  ok
+                  onPress={() => {
+                    setPlatformVoucherId(null);
+                    setPicker(null);
+                  }}
+                />
+                {platformOptions.map((v) => {
+                  const ok =
+                    voucherDiscount(
+                      v,
+                      merchandise - shopDiscountTotal,
+                      shippingTotal,
+                    ) > 0;
+                  return (
+                    <VoucherOption
+                      key={v.id}
+                      v={v}
+                      ok={ok}
+                      active={platformVoucherId === v.id}
+                      onPress={() => {
+                        if (!ok) return;
+                        setPlatformVoucherId(v.id);
+                        setPicker(null);
+                      }}
+                    />
+                  );
+                })}
+              </>
+            ) : picker === "payment" ? (
+              <>
+                <Text style={styles.sheetTitle}>Phương thức thanh toán</Text>
+                {PAYMENTS.map((p) => (
+                  <Pressable
+                    key={p.id}
+                    style={styles.option}
+                    onPress={() => {
+                      setPayment(p.id);
+                      setPicker(null);
+                    }}
+                  >
+                    <Ionicons name={p.icon} size={22} color={colors.green700} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.optionText}>{p.name}</Text>
+                      {p.note ? (
+                        <Text style={styles.optionNote}>
+                          {p.note} (bản demo coi như đã thanh toán)
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Ionicons
+                      name={
+                        payment === p.id
+                          ? "radio-button-on"
+                          : "radio-button-off"
+                      }
+                      size={20}
+                      color={colors.green700}
+                    />
+                  </Pressable>
+                ))}
+              </>
+            ) : picker ? (
+              <>
+                <Text style={styles.sheetTitle}>Phương thức vận chuyển</Text>
+                {shippingMethods.map((m) => {
+                  const shopId = picker.shipFor;
+                  const active = (shipping[shopId] ?? "fast") === m.id;
+                  return (
+                    <Pressable
+                      key={m.id}
+                      style={styles.option}
+                      onPress={() => {
+                        setShipping({ ...shipping, [shopId]: m.id });
+                        setPicker(null);
+                      }}
+                    >
+                      <Ionicons
+                        name="car-outline"
+                        size={22}
+                        color={colors.green700}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.optionText}>
+                          {m.name} · {vnd(m.fee)}
+                        </Text>
+                        <Text style={styles.optionNote}>{m.eta}</Text>
+                      </View>
+                      <Ionicons
+                        name={active ? "radio-button-on" : "radio-button-off"}
+                        size={20}
+                        color={colors.green700}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+function SumRow({
+  label,
+  value,
+  accent,
+}: {
+  label: string;
+  value: string;
+  accent?: boolean;
+}) {
+  return (
+    <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+      <Text style={styles.lineLabel}>{label}</Text>
+      <Text style={[styles.lineValue, accent && { color: colors.honey }]}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+function VoucherOption({
+  v,
+  ok,
+  active,
+  onPress,
+}: {
+  v: Voucher | null;
+  ok: boolean;
+  active: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      style={[styles.option, !ok && { opacity: 0.45 }]}
+      onPress={onPress}
+    >
+      <View style={styles.vIcon}>
+        <Ionicons
+          name={v?.type === "freeship" ? "car" : "pricetag"}
+          size={18}
+          color={colors.white}
+        />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.optionText}>
+          {v ? v.title : "Không dùng voucher"}
+        </Text>
+        {v ? (
+          <Text style={styles.optionNote}>
+            Mã {v.code} · Đơn tối thiểu {vnd(v.minOrder)}{" "}
+            {ok ? "" : "· Chưa đủ điều kiện"}
+          </Text>
+        ) : null}
+      </View>
+      <Ionicons
+        name={active ? "radio-button-on" : "radio-button-off"}
+        size={20}
+        color={colors.green700}
+      />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  address: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: colors.white,
+    padding: 14,
+  },
+  addrName: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
+  addrPhone: { fontFamily: fonts.regular, color: colors.ink3 },
+  addrText: {
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    color: colors.ink2,
+    marginTop: 3,
+  },
+  stripe: { height: 3, backgroundColor: colors.honey, opacity: 0.6 },
+  block: { backgroundColor: colors.white, marginTop: 10 },
+  shopHead: { flexDirection: "row", alignItems: "center", gap: 8, padding: 12 },
+  shopName: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
+  item: {
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: colors.cream,
+  },
+  img: { width: 64, height: 64, borderRadius: 6 },
+  name: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink },
+  variant: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    color: colors.ink3,
+    marginTop: 2,
+  },
+  price: { fontFamily: fonts.bold, fontSize: 14, color: colors.honey },
+  qty: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2 },
+  line: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderColor: colors.line,
+  },
+  lineLabel: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2 },
+  lineValue: { fontFamily: fonts.medium, fontSize: 13, color: colors.ink },
+  shipBox: { backgroundColor: colors.green50, borderColor: colors.green100 },
+  shipName: {
+    fontFamily: fonts.medium,
+    fontSize: 14,
+    color: colors.ink,
+    marginTop: 2,
+  },
+  shipEta: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3 },
+  note: {
+    flex: 1,
+    textAlign: "right",
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    color: colors.ink,
+    paddingVertical: 0,
+  },
+  terms: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    color: colors.ink3,
+    padding: 14,
+  },
+  bottom: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: colors.white,
+    borderTopWidth: 1,
+    borderColor: colors.line,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingTop: 8,
+  },
+  sheet: {
+    backgroundColor: colors.white,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    padding: 16,
+    maxHeight: "75%",
+  },
+  sheetTitle: {
+    fontFamily: fonts.bold,
+    fontSize: 16,
+    color: colors.green800,
+    marginBottom: 8,
+  },
+  option: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderColor: colors.line,
+  },
+  optionText: { fontFamily: fonts.medium, fontSize: 14, color: colors.ink },
+  optionNote: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    color: colors.ink3,
+    marginTop: 2,
+  },
+  vIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 6,
+    backgroundColor: colors.honey,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+});
