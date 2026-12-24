@@ -60,6 +60,11 @@ export default function RootLayout() {
         <Stack.Screen name="address-form" options={{ title: 'Địa chỉ', presentation: 'modal' }} />
         <Stack.Screen name="login" options={{ title: 'Đăng nhập', presentation: 'modal' }} />
         <Stack.Screen name="chat/[shopId]" options={{ title: 'Chat' }} />
+        <Stack.Screen name="chats" options={{ title: 'Tin nhắn' }} />
+        <Stack.Screen name="seller-product" options={{ title: 'Sản phẩm', presentation: 'modal' }} />
+        <Stack.Screen name="return/[orderId]" options={{ title: 'Trả hàng / Hoàn tiền', presentation: 'modal' }} />
+        <Stack.Screen name="recent" options={{ title: 'Đã xem gần đây' }} />
+        <Stack.Screen name="coins" options={{ title: 'VHFresh Xu' }} />
         <Stack.Screen name="seller" options={{ title: 'Kênh người bán' }} />
         <Stack.Screen name="review/[orderId]" options={{ title: 'Đánh giá sản phẩm', presentation: 'modal' }} />
       </Stack>

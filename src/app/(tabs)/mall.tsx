@@ -4,11 +4,12 @@ import { FlatList, StyleSheet, Text, useWindowDimensions, View } from 'react-nat
 
 import { SearchHeader } from '../../components/HomeHeader';
 import { ProductCard } from '../../components/ProductCard';
-import { products } from '../../data/catalog';
+import { useCatalog } from '../../store/AppStore';
 import { colors, fonts } from '../../theme';
 
 export default function MallScreen() {
   const { width } = useWindowDimensions();
+  const { products } = useCatalog();
   const mall = products.filter((p) => p.tags?.includes('mall'));
   return (
     <View style={{ flex: 1 }}>

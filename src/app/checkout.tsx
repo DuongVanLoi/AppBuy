@@ -7,6 +7,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -46,6 +47,7 @@ export default function CheckoutScreen() {
     null | "voucher" | "payment" | { shipFor: string }
   >(null);
   const [placing, setPlacing] = useState(false);
+  const [useCoins, setUseCoins] = useState(false);
 
   const groups = useMemo(() => {
     const map: Record<string, typeof selected> = {};
@@ -88,10 +90,16 @@ export default function CheckoutScreen() {
         shippingTotal,
       )
     : 0;
-  const total = Math.max(
+  const beforeCoins = Math.max(
     0,
     merchandise + shippingTotal - shopDiscountTotal - platformDiscount,
   );
+  // 1 xu = 1đ, dùng tối đa 50% giá trị đơn
+  const coinsUsed = useCoins
+    ? Math.min(state.coins, Math.floor(beforeCoins / 2))
+    : 0;
+  const total = beforeCoins - coinsUsed;
+  const outOfStock = selected.filter((l) => l.qty > l.variant.stock);
 
   if (!selected.length) {
     return (
@@ -111,14 +119,21 @@ export default function CheckoutScreen() {
       router.push("/address-form");
       return;
     }
+    if (outOfStock.length) return;
     setPlacing(true);
     const now = Date.now();
     const base = merchandise - shopDiscountTotal || 1;
+    let coinsLeft = coinsUsed;
     const orders: Order[] = groups.map((g) => {
       const share = Math.round(
         (platformDiscount * (g.subtotal - g.shopDiscount)) / base,
       );
       const discount = g.shopDiscount + share;
+      const orderCoins = Math.min(
+        coinsLeft,
+        Math.max(0, g.subtotal + g.shippingFee - discount),
+      );
+      coinsLeft -= orderCoins;
       return {
         id: uid("VH"),
         shopId: g.shopId,
@@ -134,7 +149,8 @@ export default function CheckoutScreen() {
         subtotal: g.subtotal,
         shippingFee: g.shippingFee,
         discount,
-        total: Math.max(0, g.subtotal + g.shippingFee - discount),
+        total: Math.max(0, g.subtotal + g.shippingFee - discount - orderCoins),
+        coinsUsed: orderCoins,
         status: "pending",
         payment,
         shippingMethod: g.method.name,
@@ -148,6 +164,7 @@ export default function CheckoutScreen() {
       type: "orders/place",
       orders,
       purchasedKeys: selected.map((l) => l.key),
+      coinsUsed,
     });
     router.replace({
       pathname: "/order-success",
@@ -303,6 +320,28 @@ export default function CheckoutScreen() {
           <Ionicons name="chevron-forward" size={16} color={colors.ink3} />
         </Pressable>
 
+        {/* Xu */}
+        <View style={[styles.block, styles.line]}>
+          <Ionicons name="logo-bitcoin" size={20} color={colors.honey} />
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.lineLabel, { color: colors.ink }]}>
+              Dùng {state.coins.toLocaleString("vi-VN")} VHFresh Xu
+            </Text>
+            <Text style={[styles.lineLabel, { fontSize: 11 }]}>
+              {state.coins > 0
+                ? `Trừ ${vnd(Math.min(state.coins, Math.floor(beforeCoins / 2)))} (tối đa 50% đơn)`
+                : "Điểm danh hằng ngày để nhận Xu"}
+            </Text>
+          </View>
+          <Switch
+            value={useCoins}
+            disabled={state.coins === 0}
+            onValueChange={setUseCoins}
+            trackColor={{ true: colors.honey, false: colors.line }}
+            thumbColor={colors.white}
+          />
+        </View>
+
         {/* Thanh toán */}
         <Pressable
           style={[styles.block, styles.line]}
@@ -337,6 +376,9 @@ export default function CheckoutScreen() {
               accent
             />
           ) : null}
+          {coinsUsed > 0 ? (
+            <SumRow label="Dùng Xu" value={`-${vnd(coinsUsed)}`} accent />
+          ) : null}
           <View
             style={{
               flexDirection: "row",
@@ -350,6 +392,15 @@ export default function CheckoutScreen() {
             <Text style={[styles.price, { fontSize: 18 }]}>{vnd(total)}</Text>
           </View>
         </View>
+        {outOfStock.length ? (
+          <Text style={[styles.terms, { color: colors.red }]}>
+            Không đủ hàng:{" "}
+            {outOfStock
+              .map((l) => `${l.product.name} (${l.variant.name}) còn ${l.variant.stock}`)
+              .join("; ")}
+            . Vui lòng giảm số lượng trong giỏ hàng.
+          </Text>
+        ) : null}
         <Text style={styles.terms}>
           Nhấn “Đặt hàng” đồng nghĩa với việc bạn đồng ý tuân theo Điều khoản
           VHFresh.
@@ -360,7 +411,7 @@ export default function CheckoutScreen() {
         <View style={{ flex: 1, alignItems: "flex-end", marginRight: 12 }}>
           <Text style={styles.lineLabel}>Tổng thanh toán</Text>
           <Text style={[styles.price, { fontSize: 18 }]}>{vnd(total)}</Text>
-          {shopDiscountTotal + platformDiscount > 0 ? (
+          {shopDiscountTotal + platformDiscount + coinsUsed > 0 ? (
             <Text
               style={{
                 fontSize: 11,
@@ -368,13 +419,14 @@ export default function CheckoutScreen() {
                 fontFamily: fonts.regular,
               }}
             >
-              Tiết kiệm {vnd(shopDiscountTotal + platformDiscount)}
+              Tiết kiệm {vnd(shopDiscountTotal + platformDiscount + coinsUsed)}
             </Text>
           ) : null}
         </View>
         <Button
           title={address ? "Đặt hàng" : "Thêm địa chỉ"}
           onPress={placeOrder}
+          disabled={outOfStock.length > 0}
           loading={placing}
           style={{ paddingHorizontal: 28 }}
         />

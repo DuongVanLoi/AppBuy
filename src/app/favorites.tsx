@@ -4,13 +4,12 @@ import { FlatList, useWindowDimensions } from 'react-native';
 
 import { ProductCard } from '../components/ProductCard';
 import { Empty } from '../components/ui';
-import { products } from '../data/catalog';
 import { useStore } from '../store/AppStore';
 
 export default function FavoritesScreen() {
-  const { state } = useStore();
+  const { state, catalog } = useStore();
   const { width } = useWindowDimensions();
-  const list = state.favorites.map((id) => products.find((p) => p.id === id)).filter((p) => !!p);
+  const list = state.favorites.map((id) => catalog.getProduct(id)).filter((p): p is NonNullable<typeof p> => !!p && !p.hidden);
   return (
     <FlatList
       data={list}

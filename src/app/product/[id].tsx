@@ -1,34 +1,41 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useState } from 'react';
-import { Animated, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Animated, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ProductCard } from '../../components/ProductCard';
 import { CartButton, Countdown, Empty, flashSaleEnd, Price, Stars, Tag } from '../../components/ui';
 import { SheetMode, VariantSheet } from '../../components/VariantSheet';
-import { FREESHIP_THRESHOLD, getProduct, getShop, minOriginal, minPrice, products, unitPrice, vouchers } from '../../data/catalog';
+import { FREESHIP_THRESHOLD, getShop, minOriginal, minPrice, unitPrice, vouchers } from '../../data/catalog';
 import { useStore } from '../../store/AppStore';
 import { colors, fonts, radius } from '../../theme';
-import { compact, discountPercent, vnd } from '../../utils/format';
+import { compact, discountPercent, formatDate, vnd } from '../../utils/format';
 
 export default function ProductScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const product = getProduct(id);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const { state, dispatch, cartCount } = useStore();
+  const { state, dispatch, cartCount, catalog } = useStore();
+  const product = catalog.getProduct(id);
+  const products = catalog.products;
   const [sheet, setSheet] = useState<SheetMode>(null);
   const [imgIndex, setImgIndex] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const toast = useToast();
   const [flashEnd] = useState(flashSaleEnd);
+  const [allReviews, setAllReviews] = useState(false);
+  const exists = !!product;
 
-  if (!product) {
+  useEffect(() => {
+    if (exists) dispatch({ type: 'viewed/add', productId: id });
+  }, [dispatch, id, exists]);
+
+  if (!product || product.hidden) {
     return (
       <View style={{ flex: 1, paddingTop: insets.top }}>
-        <Empty icon="alert-circle-outline" title="Không tìm thấy sản phẩm" action={{ title: 'Về trang chủ', onPress: () => router.replace('/') }} />
+        <Empty icon="alert-circle-outline" title={product?.hidden ? 'Sản phẩm đã ngừng bán' : 'Không tìm thấy sản phẩm'} action={{ title: 'Về trang chủ', onPress: () => router.replace('/') }} />
       </View>
     );
   }
@@ -198,7 +205,8 @@ export default function ProductScreen() {
               ★ {product.rating.toFixed(1)}/5 ({compact(product.ratingCount)})
             </Text>
           </View>
-          {product.reviews.map((r, i) => (
+          {product.reviews.length === 0 ? <Text style={styles.meta}>Chưa có đánh giá nào.</Text> : null}
+          {(allReviews ? product.reviews : product.reviews.slice(0, 3)).map((r, i) => (
             <View key={i} style={styles.review}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <View style={styles.avatar}>
@@ -208,11 +216,29 @@ export default function ProductScreen() {
               </View>
               <Stars value={r.rating} />
               <Text style={styles.meta}>
-                {r.daysAgo} ngày trước | Phân loại: {r.variant}
+                {r.at ? formatDate(r.at) : `${r.daysAgo} ngày trước`} | Phân loại: {r.variant}
               </Text>
-              <Text style={styles.reviewText}>{r.text}</Text>
+              {r.text ? <Text style={styles.reviewText}>{r.text}</Text> : null}
+              {r.images?.length ? (
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {r.images.map((img) => (
+                    <Image key={img} source={img} style={styles.reviewImg} contentFit="cover" />
+                  ))}
+                </View>
+              ) : null}
+              {r.sellerReply ? (
+                <View style={styles.sellerReply}>
+                  <Text style={styles.sellerReplyLabel}>Phản hồi của Người bán</Text>
+                  <Text style={styles.reviewText}>{r.sellerReply}</Text>
+                </View>
+              ) : null}
             </View>
           ))}
+          {product.reviews.length > 3 ? (
+            <Pressable onPress={() => setAllReviews(!allReviews)}>
+              <Text style={styles.more}>{allReviews ? 'Thu gọn ▲' : `Xem tất cả ${product.reviews.length} đánh giá ▼`}</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {/* Tương tự */}
@@ -234,6 +260,16 @@ export default function ProductScreen() {
           <Ionicons name="arrow-back" size={22} color={colors.white} />
         </Pressable>
         <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Pressable
+            style={styles.roundBtn}
+            onPress={() =>
+              Share.share({
+                message: `${product.name} – chỉ từ ${vnd(price)} tại VHFresh 🌱\nhttps://vhfresh.com.vn/san-pham/${product.id}`,
+              }).catch(() => {})
+            }
+          >
+            <Ionicons name="share-social-outline" size={20} color={colors.white} />
+          </Pressable>
           <View style={styles.roundBtn}>
             <CartButton count={cartCount} color={colors.white} />
           </View>
@@ -242,7 +278,7 @@ export default function ProductScreen() {
 
       {/* Thanh dưới */}
       <View style={[styles.bottomBar, { paddingBottom: insets.bottom }]}>
-        <Pressable style={styles.bottomIcon} onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId: shop.id } })}>
+        <Pressable style={styles.bottomIcon} onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId: shop.id, productId: product.id } })}>
           <Ionicons name="chatbubble-ellipses-outline" size={22} color={colors.green700} />
           <Text style={styles.bottomIconText}>Chat ngay</Text>
         </Pressable>
@@ -308,6 +344,9 @@ const styles = StyleSheet.create({
   avatar: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.green500, alignItems: 'center', justifyContent: 'center' },
   reviewUser: { fontFamily: fonts.medium, fontSize: 13, color: colors.ink },
   reviewText: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink, lineHeight: 20 },
+  reviewImg: { width: 72, height: 72, borderRadius: 6 },
+  sellerReply: { backgroundColor: colors.cream2, borderRadius: 6, padding: 8, marginTop: 4 },
+  sellerReplyLabel: { fontFamily: fonts.semibold, fontSize: 12, color: colors.green800, marginBottom: 2 },
   topBar: { position: 'absolute', left: 12, right: 12, flexDirection: 'row', justifyContent: 'space-between' },
   roundBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center' },
   bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', backgroundColor: colors.white, borderTopWidth: 1, borderColor: colors.line },

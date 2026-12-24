@@ -7,8 +7,8 @@ import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions,
 import { SearchHeader } from '../../components/HomeHeader';
 import { ProductCard } from '../../components/ProductCard';
 import { Countdown, flashSaleEnd, Price } from '../../components/ui';
-import { banners, categories, products, shops, vouchers } from '../../data/catalog';
-import { useStore } from '../../store/AppStore';
+import { banners, categories, shops, vouchers } from '../../data/catalog';
+import { useCatalog, useStore } from '../../store/AppStore';
 import { colors, fonts, radius, shadow } from '../../theme';
 import { vnd } from '../../utils/format';
 
@@ -19,13 +19,14 @@ export default function HomeScreen() {
   const { width } = useWindowDimensions();
   const cardW = (width - PAD * 2 - GAP) / 2;
   const [feedTab, setFeedTab] = useState<'suggest' | 'best' | 'new'>('suggest');
+  const { products } = useCatalog();
 
   const feed = useMemo(() => {
     const list = [...products];
     if (feedTab === 'best') return list.sort((a, b) => b.sold - a.sold);
     if (feedTab === 'new') return list.sort((a, b) => Number(!!b.tags?.includes('new')) - Number(!!a.tags?.includes('new')));
     return list;
-  }, [feedTab]);
+  }, [feedTab, products]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -121,7 +122,7 @@ function QuickActions() {
     { icon: 'ticket' as const, label: 'Mã giảm giá', color: colors.green700, onPress: () => router.push('/vouchers') },
     { icon: 'car' as const, label: 'Freeship', color: colors.green600, onPress: () => router.push('/search?tag=freeship') },
     { icon: 'storefront' as const, label: 'VHFresh Mall', color: colors.green800, onPress: () => router.push('/mall') },
-    { icon: 'receipt' as const, label: 'Đơn mua', color: colors.honey, onPress: () => router.push('/orders') },
+    { icon: 'logo-bitcoin' as const, label: 'Nhận Xu', color: colors.honey, onPress: () => router.push('/coins') },
   ];
   return (
     <View style={styles.quick}>
@@ -200,6 +201,7 @@ function VoucherStrip() {
 }
 
 function FlashSale() {
+  const { products } = useCatalog();
   const items = products.filter((p) => p.flashSale);
   const [end] = useState(flashSaleEnd);
   return (

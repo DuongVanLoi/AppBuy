@@ -30,7 +30,7 @@ export default function OrderDetail() {
   return (
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ paddingBottom: 90 }}>
-        <View style={[styles.banner, order.status === 'cancelled' && { backgroundColor: colors.ink3 }]}>
+        <View style={[styles.banner, (order.status === 'cancelled' || order.status === 'returned') && { backgroundColor: colors.ink3 }]}>
           <Text style={styles.bannerTitle}>{STATUS_LABEL[order.status]}</Text>
           <Text style={styles.bannerSub}>
             {order.status === 'pending' && 'Người bán sẽ xác nhận đơn của bạn sớm.'}
@@ -38,10 +38,23 @@ export default function OrderDetail() {
             {order.status === 'shipping' && 'Đơn hàng đang trên đường giao đến bạn.'}
             {order.status === 'delivered' && 'Cảm ơn bạn đã mua sắm tại VHFresh!'}
             {order.status === 'cancelled' && 'Đơn hàng đã bị hủy.'}
+            {order.status === 'returned' && 'Yêu cầu trả hàng đã được chấp nhận. Tiền sẽ được hoàn trong 3-5 ngày làm việc.'}
           </Text>
         </View>
 
-        {order.status !== 'cancelled' ? (
+        {order.returnRequest ? (
+          <View style={[styles.block, { backgroundColor: colors.honey50 }]}>
+            <Text style={styles.title}>
+              Trả hàng / Hoàn tiền ·{' '}
+              {order.returnRequest.status === 'requested' ? 'Chờ người bán xử lý' : order.returnRequest.status === 'approved' ? 'Đã chấp nhận' : 'Bị từ chối'}
+            </Text>
+            <Text style={[styles.muted, { textAlign: 'left' }]}>Lý do: {order.returnRequest.reason}</Text>
+            {order.returnRequest.note ? <Text style={styles.muted}>Ghi chú: {order.returnRequest.note}</Text> : null}
+            <Text style={styles.muted}>Số tiền hoàn: {vnd(order.returnRequest.refund)}</Text>
+          </View>
+        ) : null}
+
+        {order.status !== 'cancelled' && order.status !== 'returned' ? (
           <View style={styles.steps}>
             {STEPS.map((s, i) => {
               const done = i <= current;
@@ -98,6 +111,7 @@ export default function OrderDetail() {
           <Row label="Tổng tiền hàng" value={vnd(order.subtotal)} />
           <Row label={`Phí vận chuyển (${order.shippingMethod})`} value={vnd(order.shippingFee)} />
           {order.discount > 0 ? <Row label="Giảm giá voucher" value={`-${vnd(order.discount)}`} /> : null}
+          {order.coinsUsed ? <Row label="Dùng Xu" value={`-${vnd(order.coinsUsed)}`} /> : null}
           <Row label="Thành tiền" value={vnd(order.total)} strong />
         </View>
 

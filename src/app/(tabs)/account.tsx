@@ -19,7 +19,7 @@ const ORDER_SHORTCUTS: { status: OrderStatus; label: string; icon: React.Compone
 
 export default function AccountScreen() {
   const insets = useSafeAreaInsets();
-  const { state, dispatch, cartCount } = useStore();
+  const { state, dispatch, cartCount, chatUnread } = useStore();
   const user = state.user;
 
   return (
@@ -82,10 +82,12 @@ export default function AccountScreen() {
       </View>
 
       <View style={styles.block}>
+        <Row icon="logo-bitcoin" label="VHFresh Xu · Điểm danh" value={`${state.coins.toLocaleString('vi-VN')} Xu`} onPress={() => router.push('/coins')} />
         <Row icon="heart-outline" label="Đã thích" value={String(state.favorites.length)} onPress={() => router.push('/favorites')} />
+        <Row icon="time-outline" label="Đã xem gần đây" value={String(state.recentlyViewed.length)} onPress={() => router.push('/recent')} />
         <Row icon="ticket-outline" label="Kho voucher" value={String(state.savedVouchers.length)} onPress={() => router.push('/vouchers')} />
         <Row icon="location-outline" label="Địa chỉ nhận hàng" onPress={() => router.push(state.user ? '/addresses' : '/login')} />
-        <Row icon="chatbubbles-outline" label="Chat với VHFresh" onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId: 'vhfresh' } })} />
+        <Row icon="chatbubbles-outline" label="Tin nhắn" value={chatUnread ? `${chatUnread} chưa đọc` : undefined} onPress={() => router.push('/chats')} />
       </View>
 
       <View style={styles.block}>

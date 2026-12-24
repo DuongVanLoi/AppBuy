@@ -19,14 +19,15 @@ npx expo start
 | Nhóm | Tính năng |
 |---|---|
 | Trang chủ | Banner tự chạy, lối tắt, danh mục, voucher, **Flash Sale có đồng hồ đếm ngược**, shop nổi bật, gợi ý / bán chạy / hàng mới |
-| Tìm kiếm | Tìm không dấu ("mat ong" ra "mật ong"), lịch sử tìm, gợi ý, lọc theo danh mục, sắp xếp (liên quan, mới, bán chạy, giá) |
-| Sản phẩm | Ảnh, giá gốc / giá giảm / giá flash sale, phân loại (size, dung tích), tồn kho, đánh giá, voucher shop, sản phẩm tương tự, yêu thích |
+| Tìm kiếm | Tìm không dấu ("mat ong" ra "mật ong"), lịch sử tìm, gợi ý, sắp xếp (liên quan, mới, bán chạy, giá), **bộ lọc: khoảng giá, số sao, Mall, Freeship, còn hàng, nơi bán** |
+| Sản phẩm | Ảnh, giá gốc / giá giảm / giá flash sale, phân loại, tồn kho thật (trừ khi đặt, hoàn khi hủy), đánh giá có ảnh và phản hồi của shop, chia sẻ, sản phẩm tương tự, yêu thích, **đã xem gần đây** |
 | Shop | Trang shop, theo dõi, voucher riêng của shop, danh mục trong shop, chat với shop |
+| Tin nhắn | **Hộp thư** gom các shop, số tin chưa đọc, gửi **thẻ sản phẩm / thẻ đơn hàng / ảnh**, câu hỏi nhanh, shop **tự trả lời** theo nội dung (demo), người bán trả lời ngược lại từ Kênh người bán |
 | Giỏ hàng | **Gộp theo shop**, chọn từng món / cả shop / tất cả, đổi số lượng, xóa, hiển thị số tiền tiết kiệm |
-| Thanh toán | Địa chỉ nhận hàng, **tách đơn theo từng shop**, chọn vận chuyển (Nhanh / Hỏa tốc / Tiết kiệm), tự áp voucher shop, chọn voucher sàn, lời nhắn, COD / VNPay / MoMo / ZaloPay / chuyển khoản, miễn phí ship cho đơn từ 1.000.000đ |
-| Đơn mua | Các tab Chờ xác nhận, Chờ lấy hàng, Đang giao, Đã giao, Đã hủy; dòng thời gian của đơn; hủy đơn, xác nhận đã nhận hàng, mua lại, **đánh giá sao** |
-| Tài khoản | Đăng nhập bằng OTP, sổ địa chỉ, kho voucher, đã thích, thông báo, hotline |
-| Kênh người bán | Thống kê đơn và doanh thu; xác nhận đơn và giao cho đơn vị vận chuyển; danh sách sản phẩm và tồn kho |
+| Thanh toán | Địa chỉ nhận hàng, **tách đơn theo từng shop**, chọn vận chuyển, tự áp voucher shop, voucher sàn, **dùng Xu (tối đa 50% đơn)**, kiểm tra tồn kho, lời nhắn, COD / VNPay / MoMo / ZaloPay / chuyển khoản, freeship cho đơn từ 1.000.000đ |
+| Đơn mua | Các tab Chờ xác nhận → Đã giao, Trả hàng, Đã hủy; dòng thời gian; hủy đơn, đã nhận hàng, mua lại, **đánh giá sao kèm ảnh**, **trả hàng/hoàn tiền trong 7 ngày** |
+| Tài khoản | Đăng nhập OTP, sổ địa chỉ, kho voucher, **VHFresh Xu + điểm danh 7 ngày**, đã thích, đã xem gần đây, thông báo, hotline |
+| Kênh người bán | Thống kê; xác nhận và giao đơn; **duyệt / từ chối trả hàng**; **thêm / sửa / ẩn sản phẩm** (ảnh, phân loại, giá, kho), cảnh báo sắp hết hàng; **trả lời tin nhắn khách**; **phản hồi đánh giá** |
 
 ## Cấu trúc thư mục
 

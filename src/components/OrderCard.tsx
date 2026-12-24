@@ -15,6 +15,7 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
   shipping: 'Đang giao',
   delivered: 'Đã giao',
   cancelled: 'Đã hủy',
+  returned: 'Trả hàng',
 };
 
 export function OrderCard({ order, actions }: { order: Order; actions?: React.ReactNode }) {

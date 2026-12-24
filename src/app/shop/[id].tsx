@@ -6,7 +6,7 @@ import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions,
 
 import { ProductCard } from '../../components/ProductCard';
 import { Empty, Tag } from '../../components/ui';
-import { categories, getShop, minPrice, products, vouchers } from '../../data/catalog';
+import { categories, getShop, minPrice, vouchers } from '../../data/catalog';
 import { useStore } from '../../store/AppStore';
 import { colors, fonts } from '../../theme';
 import { compact, vnd } from '../../utils/format';
@@ -14,12 +14,13 @@ import { compact, vnd } from '../../utils/format';
 export default function ShopScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { width } = useWindowDimensions();
-  const { state, dispatch } = useStore();
+  const { state, dispatch, catalog } = useStore();
+  const products = catalog.products;
   const [tab, setTab] = useState<'shop' | 'products' | 'categories'>('shop');
   const [cat, setCat] = useState<string | null>(null);
   const shop = getShop(id);
 
-  const items = useMemo(() => products.filter((p) => p.shopId === id), [id]);
+  const items = useMemo(() => products.filter((p) => p.shopId === id), [id, products]);
   if (!shop) return <Empty icon="storefront-outline" title="Không tìm thấy shop" />;
 
   const following = state.followedShops.includes(shop.id);

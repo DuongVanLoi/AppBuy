@@ -108,7 +108,7 @@ const seeds: Seed[] = [
 const shopLocation = (id: string) => shops.find((s) => s.id === id)?.location ?? 'Việt Nam';
 const round = (n: number) => Math.round(n / 1000) * 1000;
 
-export const products: Product[] = seeds.map((s) => {
+export const seedProducts: Product[] = seeds.map((s) => {
   const variants: Variant[] = s.variants.map(([name, listPrice], i) => {
     const price = s.sale ? round(listPrice * (1 - s.sale / 100)) : listPrice;
     return {
@@ -154,7 +154,6 @@ export const banners = [
   { id: 'b3', title: 'Freeship toàn quốc', accent: 'Đơn từ 150k', subtitle: 'Nhập mã FREESHIP50', image: IMG + 'dau-dua/1.webp', bg: '#eef6ea' },
 ];
 
-export const getProduct = (id: string) => products.find((p) => p.id === id);
 export const getShop = (id: string) => shops.find((s) => s.id === id);
 export const getVariant = (p: Product, variantId: string) => p.variants.find((v) => v.id === variantId) ?? p.variants[0];
 /** Giá niêm yết (chưa giảm) của một phân loại. */

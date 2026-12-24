@@ -11,8 +11,7 @@ import { Badge, CartButton } from './ui';
 
 export function SearchHeader({ placeholder = 'Tìm mật ong, dầu dừa, bột nêm…', showLogo = true }: { placeholder?: string; showLogo?: boolean }) {
   const insets = useSafeAreaInsets();
-  const { cartCount, state } = useStore();
-  const unreadChats = Object.keys(state.chats).length;
+  const { cartCount, chatUnread } = useStore();
   return (
     <View style={[styles.wrap, { paddingTop: insets.top + 8 }]}>
       {showLogo ? <Image source={require('../../assets/brand/logo-mark.png')} style={styles.logo} contentFit="contain" /> : null}
@@ -24,9 +23,9 @@ export function SearchHeader({ placeholder = 'Tìm mật ong, dầu dừa, bột
         <Ionicons name="camera-outline" size={20} color={colors.ink3} />
       </Pressable>
       <CartButton count={cartCount} color={colors.white} />
-      <Pressable onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId: 'vhfresh' } })} hitSlop={8} style={{ padding: 4 }}>
+      <Pressable onPress={() => router.push('/chats')} hitSlop={8} style={{ padding: 4 }}>
         <Ionicons name="chatbubble-ellipses-outline" size={25} color={colors.white} />
-        {unreadChats > 0 ? <Badge count={unreadChats} /> : null}
+        {chatUnread > 0 ? <Badge count={chatUnread} /> : null}
       </Pressable>
     </View>
   );

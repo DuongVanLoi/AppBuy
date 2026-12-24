@@ -17,6 +17,15 @@ function confirm(title: string, msg: string, onYes: () => void) {
   ]);
 }
 
+const RETURN_DAYS = 7;
+
+/** Còn trong hạn trả hàng 7 ngày kể từ lúc giao thành công. */
+export function canRequestReturn(order: Order): boolean {
+  if (order.status !== 'delivered' || order.returnRequest) return false;
+  const deliveredAt = order.timeline.find((t) => t.status === 'delivered')?.at ?? order.createdAt;
+  return Date.now() - deliveredAt < RETURN_DAYS * 24 * 3600 * 1000;
+}
+
 /** Nút thao tác của người mua cho một đơn hàng. */
 export function OrderActions({ order }: { order: Order }) {
   const { dispatch } = useStore();
@@ -28,7 +37,7 @@ export function OrderActions({ order }: { order: Order }) {
     case 'pending':
       return (
         <>
-          <SmallBtn title="Liên hệ Shop" onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId: order.shopId } })} />
+          <SmallBtn title="Liên hệ Shop" onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId: order.shopId, orderId: order.id } })} />
           <SmallBtn
             title="Hủy đơn"
             onPress={() => confirm('Hủy đơn hàng', 'Bạn chắc chắn muốn hủy đơn này?', () => dispatch({ type: 'orders/status', id: order.id, status: 'cancelled' }))}
@@ -36,7 +45,7 @@ export function OrderActions({ order }: { order: Order }) {
         </>
       );
     case 'packing':
-      return <SmallBtn title="Liên hệ Shop" onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId: order.shopId } })} />;
+      return <SmallBtn title="Liên hệ Shop" onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId: order.shopId, orderId: order.id } })} />;
     case 'shipping':
       return (
         <SmallBtn
@@ -48,11 +57,16 @@ export function OrderActions({ order }: { order: Order }) {
     case 'delivered':
       return (
         <>
+          {canRequestReturn(order) ? (
+            <SmallBtn title="Trả hàng/Hoàn tiền" onPress={() => router.push({ pathname: '/return/[orderId]', params: { orderId: order.id } })} />
+          ) : null}
+          {order.returnRequest?.status === 'requested' ? <SmallBtn title="Đang xử lý trả hàng" onPress={() => router.push({ pathname: '/order/[id]', params: { id: order.id } })} /> : null}
           <SmallBtn title="Mua lại" onPress={buyAgain} />
           {!order.reviewed ? <SmallBtn primary title="Đánh giá" onPress={() => router.push({ pathname: '/review/[orderId]', params: { orderId: order.id } })} /> : null}
         </>
       );
     case 'cancelled':
+    case 'returned':
       return <SmallBtn primary title="Mua lại" onPress={buyAgain} />;
   }
 }

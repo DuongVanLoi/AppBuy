@@ -9,7 +9,7 @@ import type { OrderStatus } from '../data/types';
 import { useStore } from '../store/AppStore';
 import { colors, fonts } from '../theme';
 
-const TABS: (OrderStatus | 'all')[] = ['all', 'pending', 'packing', 'shipping', 'delivered', 'cancelled'];
+const TABS: (OrderStatus | 'all')[] = ['all', 'pending', 'packing', 'shipping', 'delivered', 'returned', 'cancelled'];
 
 export default function OrdersScreen() {
   const params = useLocalSearchParams<{ status?: OrderStatus }>();
@@ -27,7 +27,7 @@ export default function OrdersScreen() {
               <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabActive]}>
                 <Text style={[styles.tabText, tab === t && { color: colors.green700, fontFamily: fonts.semibold }]}>
                   {t === 'all' ? 'Tất cả' : STATUS_LABEL[t]}
-                  {n > 0 && t !== 'delivered' && t !== 'cancelled' ? ` (${n})` : ''}
+                  {n > 0 && t !== 'delivered' && t !== 'cancelled' && t !== 'returned' ? ` (${n})` : ''}
                 </Text>
               </Pressable>
             );

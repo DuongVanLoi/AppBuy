@@ -6,10 +6,12 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { SearchHeader } from '../../components/HomeHeader';
 import { Price } from '../../components/ui';
-import { categories, minPrice, products } from '../../data/catalog';
+import { categories, minPrice } from '../../data/catalog';
+import { useCatalog } from '../../store/AppStore';
 import { colors, fonts } from '../../theme';
 
 export default function CategoriesScreen() {
+  const { products } = useCatalog();
   const [active, setActive] = useState(categories[0].id);
   const items = products.filter((p) => p.categoryId === active);
   const cat = categories.find((c) => c.id === active)!;

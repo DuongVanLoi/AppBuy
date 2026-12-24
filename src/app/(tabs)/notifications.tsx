@@ -9,7 +9,7 @@ import { useStore } from '../../store/AppStore';
 import { colors, fonts } from '../../theme';
 import { formatDate } from '../../utils/format';
 
-const ICON = { order: 'cube-outline', promo: 'pricetag-outline', system: 'information-circle-outline' } as const;
+const ICON = { order: 'cube-outline', promo: 'pricetag-outline', system: 'information-circle-outline', chat: 'chatbubble-outline' } as const;
 
 export default function NotificationsScreen() {
   const insets = useSafeAreaInsets();
