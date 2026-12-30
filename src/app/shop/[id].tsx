@@ -9,7 +9,7 @@ import { Empty, Tag } from '../../components/ui';
 import { categories, minPrice } from '../../data/catalog';
 import { useStore } from '../../store/AppStore';
 import { colors, fonts, themed } from '../../theme';
-import { compact, vnd } from '../../utils/format';
+import { compact, ratingText, vnd } from '../../utils/format';
 import { shopScore } from '../../utils/shopScore';
 
 export default function ShopScreen() {
@@ -76,7 +76,7 @@ export default function ShopScreen() {
                   </Text>
                 </View>
                 <Text style={styles.meta}>
-                  ★ {score.overall || shop.rating} · {compact(shop.followers + (following ? 1 : 0))} người theo dõi
+                  ★ {ratingText(score.overall || shop.rating)} · {compact(shop.followers + (following ? 1 : 0))} người theo dõi
                 </Text>
                 <Text style={styles.meta}>
                   Phản hồi {shop.responseRate}% · {shop.location}

@@ -22,9 +22,9 @@ const STEP_ICON = ['receipt-outline', 'cube-outline', 'car-outline', 'star-outli
 export default function OrderDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
-  const { state } = useStore();
+  const { state, findOrder } = useStore();
   const { getShop } = useCatalog();
-  const order = state.orders.find((o) => o.id === id);
+  const order = findOrder(id);
   if (!order) return <Empty icon="alert-circle-outline" title="Không tìm thấy đơn hàng" />;
   const shop = getShop(order.shopId);
   const current = STEPS.indexOf(order.status);
@@ -146,7 +146,8 @@ export default function OrderDetail() {
         </View>
       </ScrollView>
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 10 }]}>
-        <OrderActions order={order} />
+        {/* Người bán mở đơn của khách thì không có nút của người mua */}
+        {!order.buyerId || order.buyerId === state.user?.id ? <OrderActions order={order} /> : null}
       </View>
     </View>
   );

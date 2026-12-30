@@ -9,6 +9,7 @@
     "@expo/ngrok": "^4.1.0",
     "@expo/vector-icons": "^15.0.2",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@supabase/supabase-js": "^2.121.0",
     "expo": "~58.1.5",
     "expo-camera": "~58.0.15",
     "expo-clipboard": "~58.0.4",
@@ -34,6 +35,7 @@
     "react-native-web": "^0.21.4"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/react": "~19.3.0",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
@@ -45,7 +47,10 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "backend:build": "node --no-warnings supabase/scripts/build.mjs",
+    "backend:test": "npm run -s backend:build && node --no-warnings --test supabase/tests/backend.test.mjs",
+    "backend:dev": "npm run -s backend:build && node --no-warnings supabase/scripts/dev-server.mjs"
   },
   "private": true
 }

@@ -27,3 +27,6 @@ export function maskName(name: string): string {
   const n = name.trim().toLowerCase().replace(/\s+/g, '');
   return n.length <= 2 ? `${n[0] ?? '*'}***` : `${n[0]}***${n[n.length - 1]}`;
 }
+
+/** Điểm đánh giá; chưa có đánh giá nào thì ghi "Mới". */
+export const ratingText = (n: number) => (n ? n.toFixed(1) : 'Mới');

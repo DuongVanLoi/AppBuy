@@ -2,8 +2,9 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { isRemote } from '../backend/client';
 import { SmallBtn } from '../components/OrderActions';
 import { OrderCard, STATUS_LABEL } from '../components/OrderCard';
 import { FeedbackPanel } from '../components/seller/FeedbackPanel';
@@ -19,24 +20,25 @@ import { previewText, timeLabel } from '../utils/chat';
 import { printPackingSlips } from '../utils/export';
 import { compact, vnd } from '../utils/format';
 
-// Kênh người bán (dữ liệu mẫu). Mỗi lúc quản lý một shop: shop người dùng đăng ký, hoặc một shop mẫu để thử.
+// Kênh người bán. Mỗi lúc quản lý một shop: shop người dùng đăng ký, shop của sàn (quản trị viên), hoặc shop mẫu để thử.
 
 type Tab = 'orders' | 'products' | 'promos' | 'chat' | 'feedback' | 'stats';
 type Filter = OrderStatus | 'return';
 
 export default function SellerScreen() {
-  const { state, dispatch, catalog } = useStore();
+  const { state, dispatch, sellerShop: shop, catalog } = useStore();
   const [tab, setTab] = useState<Tab>('orders');
   const [filter, setFilter] = useState<Filter>('pending');
   const [printError, setPrintError] = useState('');
-  const shop = state.sellerShopId ? catalog.getShop(state.sellerShopId) : undefined;
+  const [shipId, setShipId] = useState<string | null>(null); // đơn đang nhập mã vận đơn
+  const [shipCode, setShipCode] = useState('');
 
   if (!shop) {
     return (
       <Empty
         icon="storefront-outline"
         title="Bạn chưa có shop"
-        subtitle="Đăng ký mở shop miễn phí, hoặc thử quản lý một shop mẫu."
+        subtitle={isRemote ? 'Đăng ký mở shop miễn phí để bán hàng trên VHFresh.' : 'Đăng ký mở shop miễn phí, hoặc thử quản lý một shop mẫu.'}
         action={{ title: 'Mở shop / chọn shop', onPress: () => router.push('/seller-register') }}
       />
     );
@@ -46,13 +48,16 @@ export default function SellerScreen() {
     setPrintError('');
     printPackingSlips(list, shop).catch((e: Error) => setPrintError(e.message));
   };
-  const orders = state.orders.filter((o) => o.shopId === shopId);
+  const orders = (isRemote ? state.shopOrders : state.orders).filter((o) => o.shopId === shopId);
   const revenue = orders.filter((o) => o.status === 'delivered').reduce((s, o) => s + o.total, 0);
   const myProducts = catalog.all.filter((p) => p.shopId === shopId);
   const returns = orders.filter((o) => o.returnRequest?.status === 'requested');
   const list = filter === 'return' ? orders.filter((o) => o.returnRequest) : orders.filter((o) => o.status === filter);
-  const chatUnread = unreadIn(state, shopId, 'shop');
-  const messages = state.chats[shopId] ?? [];
+  const chats = Object.entries(state.chats)
+    .filter(([key, msgs]) => msgs.length && (isRemote ? key.startsWith(`${shopId}~`) : key === shopId))
+    .map(([key, msgs]) => ({ key, buyerId: key.split('~')[1], last: msgs[msgs.length - 1], unread: unreadIn(state, key, 'shop'), name: state.chatNames[key] ?? state.user?.name ?? 'Khách hàng' }))
+    .sort((a, b) => b.last.at - a.last.at);
+  const chatUnread = chats.reduce((s, c) => s + c.unread, 0);
   const lowStock = myProducts.filter((p) => !p.hidden && totalStock(p) < 10).length;
   const openQuestions = myProducts.reduce((s, p) => s + (state.questions[p.id] ?? []).filter((q) => !q.answer).length, 0);
 
@@ -78,7 +83,7 @@ export default function SellerScreen() {
           <Text style={styles.shopName}>{shop.name}</Text>
           <Text style={styles.pMeta}>
             {shop.location}
-            {shop.ownerId ? ' · Shop của bạn' : ' · Shop mẫu (demo)'}
+            {shop.ownerId ? ' · Shop của bạn' : isRemote ? ' · Shop của sàn' : ' · Shop mẫu (demo)'}
           </Text>
         </View>
         <Pressable onPress={() => router.push('/seller-decor')} hitSlop={8} style={styles.headBtn} accessibilityLabel="Trang trí shop">
@@ -151,7 +156,7 @@ export default function SellerScreen() {
           ) : null}
           {printError ? <Text style={styles.printError}>{printError}</Text> : null}
           {list.length === 0 ? (
-            <Empty icon="file-tray-outline" title="Không có đơn nào" subtitle="Đặt thử một đơn từ app để thấy đơn xuất hiện ở đây." />
+            <Empty icon="file-tray-outline" title="Không có đơn nào" subtitle={isRemote ? 'Đơn mới của khách sẽ hiện ở đây.' : 'Đặt thử một đơn từ app để thấy đơn xuất hiện ở đây.'} />
           ) : (
             list.map((o) => {
               const n = next[o.status];
@@ -173,13 +178,47 @@ export default function SellerScreen() {
                             onPress={() => router.push({ pathname: '/cancel/[orderId]', params: { orderId: o.id, as: 'seller' } })}
                           />
                           {o.status === 'packing' ? <SmallBtn title="In phiếu" onPress={() => print([o])} /> : null}
-                          <SmallBtn primary title={n.label} onPress={() => dispatch({ type: 'orders/status', id: o.id, status: n.to })} />
+                          <SmallBtn
+                            primary
+                            title={n.label}
+                            onPress={() => {
+                              if (isRemote && n.to === 'shipping') {
+                                setShipId(o.id);
+                                setShipCode('');
+                              } else dispatch({ type: 'orders/status', id: o.id, status: n.to });
+                            }}
+                          />
                         </>
                       ) : o.status === 'shipping' ? (
                         <SmallBtn title="In phiếu" onPress={() => print([o])} />
                       ) : undefined
                     }
                   />
+                  {shipId === o.id && o.status === 'packing' ? (
+                    <View style={styles.returnBox}>
+                      <Text style={styles.returnTitle}>Mã vận đơn của hãng vận chuyển</Text>
+                      <TextInput
+                        value={shipCode}
+                        onChangeText={setShipCode}
+                        autoCapitalize="characters"
+                        maxLength={40}
+                        placeholder="Để trống nếu shop tự giao"
+                        placeholderTextColor={colors.ink3}
+                        style={styles.shipInput}
+                      />
+                      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
+                        <SmallBtn title="Đóng" onPress={() => setShipId(null)} />
+                        <SmallBtn
+                          primary
+                          title="Xác nhận gửi hàng"
+                          onPress={() => {
+                            dispatch({ type: 'orders/status', id: o.id, status: 'shipping', code: shipCode.trim() || undefined });
+                            setShipId(null);
+                          }}
+                        />
+                      </View>
+                    </View>
+                  ) : null}
                   {o.invoice ? (
                     <View style={styles.returnBox}>
                       <Text style={styles.returnTitle}>Khách yêu cầu xuất hóa đơn VAT</Text>
@@ -265,24 +304,30 @@ export default function SellerScreen() {
       ) : null}
 
       {tab === 'chat' ? (
-        messages.length === 0 ? (
+        chats.length === 0 ? (
           <Empty icon="chatbubbles-outline" title="Chưa có tin nhắn" subtitle="Khi khách nhắn tin cho shop, hội thoại sẽ hiện ở đây." />
         ) : (
-          <Pressable style={styles.chatRow} onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId, as: 'seller' } })}>
-            <View style={styles.chatAvatar}>
-              <Ionicons name="person" size={22} color={colors.white} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                <Text style={[styles.pName, chatUnread > 0 && { fontFamily: fonts.bold }]}>{state.user?.name ?? 'Khách hàng'}</Text>
-                <Text style={styles.pMeta}>{timeLabel(messages[messages.length - 1].at)}</Text>
+          chats.map((c) => (
+            <Pressable
+              key={c.key}
+              style={styles.chatRow}
+              onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId, as: 'seller', ...(c.buyerId ? { buyerId: c.buyerId } : {}) } })}
+            >
+              <View style={styles.chatAvatar}>
+                <Ionicons name="person" size={22} color={colors.white} />
               </View>
-              <Text style={styles.pMeta} numberOfLines={1}>
-                {previewText(messages[messages.length - 1], messages[messages.length - 1].from === 'shop')}
-              </Text>
-            </View>
-            {chatUnread > 0 ? <Badge count={chatUnread} style={{ position: 'relative', top: 0, right: 0 }} /> : null}
-          </Pressable>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  <Text style={[styles.pName, c.unread > 0 && { fontFamily: fonts.bold }]}>{c.name}</Text>
+                  <Text style={styles.pMeta}>{timeLabel(c.last.at)}</Text>
+                </View>
+                <Text style={styles.pMeta} numberOfLines={1}>
+                  {previewText(c.last, c.last.from === 'shop')}
+                </Text>
+              </View>
+              {c.unread > 0 ? <Badge count={c.unread} style={{ position: 'relative', top: 0, right: 0 }} /> : null}
+            </Pressable>
+          ))
         )
       ) : null}
 
@@ -326,6 +371,7 @@ const styles = themed(() =>
   filter: { borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.surface },
   filterOn: { borderColor: colors.green700, backgroundColor: colors.green50 },
   filterText: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2 },
+  shipInput: { borderWidth: 1, borderColor: colors.line, borderRadius: 6, backgroundColor: colors.surface, paddingHorizontal: 10, height: 38, marginVertical: 8, fontFamily: fonts.regular, color: colors.ink },
   returnBox: { backgroundColor: colors.honey50, paddingHorizontal: 12, paddingVertical: 8, gap: 2 },
   returnTitle: { fontFamily: fonts.semibold, fontSize: 13, color: colors.honey },
   returnText: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink2 },

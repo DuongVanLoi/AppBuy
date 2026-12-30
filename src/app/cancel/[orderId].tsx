@@ -22,8 +22,8 @@ const SELLER_REASONS = ['Hết hàng', 'Không liên lạc được người mua
 export default function CancelScreen() {
   const { orderId, as } = useLocalSearchParams<{ orderId: string; as?: string }>();
   const asSeller = as === 'seller';
-  const { state, dispatch } = useStore();
-  const order = state.orders.find((o) => o.id === orderId);
+  const { findOrder, dispatch } = useStore();
+  const order = findOrder(orderId);
   const [reason, setReason] = useState<string | null>(null);
   const [other, setOther] = useState('');
   if (!order) return <Empty icon="alert-circle-outline" title="Không tìm thấy đơn hàng" />;

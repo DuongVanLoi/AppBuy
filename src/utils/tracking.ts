@@ -1,3 +1,4 @@
+import { isRemote } from '../backend/client';
 import type { Order } from '../data/types';
 
 export type TrackEvent = { at: number; title: string; detail?: string };
@@ -5,8 +6,8 @@ export type TrackEvent = { at: number; title: string; detail?: string };
 const H = 3600_000;
 
 /**
- * Hành trình đơn hàng (dữ liệu mẫu): dựng từ các mốc trạng thái thật của đơn,
- * thêm các chặng trung chuyển giả lập giữa lúc giao cho vận chuyển và lúc nhận hàng.
+ * Hành trình đơn hàng, dựng từ các mốc trạng thái thật của đơn.
+ * Riêng chế độ dữ liệu mẫu có thêm các chặng trung chuyển giả lập; khi nối máy chủ thì không bịa chặng nào.
  * Khi nối API GHN/GHTK, thay hàm này bằng dữ liệu hành trình của hãng vận chuyển.
  */
 export function trackingEvents(order: Order, shopLocation: string, now: number): TrackEvent[] {
@@ -21,7 +22,7 @@ export function trackingEvents(order: Order, shopLocation: string, now: number):
   const delivered = at('delivered');
   if (shipping) {
     events.push({ at: shipping, title: `${carrier} đã lấy hàng`, detail: `Từ kho người bán tại ${shopLocation}` });
-    const legs = [
+    const legs = isRemote ? [] : [
       { title: 'Đã đến kho phân loại', detail: shopLocation, after: 2 * H },
       { title: 'Đang trung chuyển', detail: `Đến kho ${order.address.province}`, after: 8 * H },
       { title: 'Đã đến bưu cục giao hàng', detail: order.address.district, after: 20 * H },
@@ -45,7 +46,7 @@ export function trackingEvents(order: Order, shopLocation: string, now: number):
     });
   }
   const returned = at('returned');
-  if (returned) events.push({ at: returned, title: 'Trả hàng được chấp nhận', detail: 'Tiền đã được hoàn vào Ví VHFresh Pay' });
+  if (returned) events.push({ at: returned, title: 'Trả hàng được chấp nhận', detail: order.refundedToWallet ? 'Tiền đã được hoàn vào Ví VHFresh Pay' : 'Shop hoàn tiền trực tiếp cho bạn' });
 
   return events.sort((a, b) => b.at - a.at);
 }

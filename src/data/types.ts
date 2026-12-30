@@ -1,6 +1,7 @@
 export type Variant = { id: string; name: string; price: number; originalPrice?: number; stock: number };
 
 export type Review = {
+  id?: string; // mã trên máy chủ
   user: string;
   rating: number;
   text: string;
@@ -46,6 +47,7 @@ export type Shop = {
   joinedYears: number;
   description: string;
   ownerId?: string; // shop do người dùng tự đăng ký
+  managed?: boolean; // người đang đăng nhập quản lý shop này (máy chủ trả về)
   createdAt?: number;
   /** Trạng thái duyệt của shop mới; shop có sẵn coi như đang hoạt động. */
   status?: 'pending' | 'active' | 'rejected' | 'suspended';
@@ -153,6 +155,7 @@ export type OrderItem = {
 
 export type Order = {
   id: string;
+  buyerId?: string;
   shopId: string;
   items: OrderItem[];
   subtotal: number;
@@ -211,4 +214,6 @@ export type User = {
   avatar?: string;
   gender?: 'male' | 'female' | 'other';
   birthday?: string; // DD/MM/YYYY
+  isAdmin?: boolean;
+  referralCode?: string;
 };

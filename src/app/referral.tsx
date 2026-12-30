@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { isRemote } from '../backend/client';
 import { Button, Empty } from '../components/ui';
 import { REFERRAL_REWARD, referralCodeOf, useStore } from '../store/AppStore';
 import { colors, fonts, themed } from '../theme';
@@ -12,7 +13,7 @@ import { formatDate, vnd } from '../utils/format';
 const DEMO_FRIENDS = ['Minh Anh', 'Quốc Bảo', 'Thu Hà', 'Gia Huy', 'Ngọc Lan', 'Đức Thịnh'];
 
 export default function ReferralScreen() {
-  const { state, dispatch } = useStore();
+  const { state, dispatch, callServer } = useStore();
   const [input, setInput] = useState('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -29,8 +30,9 @@ export default function ReferralScreen() {
     const c = input.trim().toUpperCase();
     if (!/^VH[A-Z0-9]{6}$/.test(c)) return setError('Mã giới thiệu gồm VH và 6 ký tự, ví dụ VH1A2B3C.');
     if (c === code) return setError('Bạn không thể nhập mã của chính mình.');
-    dispatch({ type: 'referral/apply', code: c });
     setError('');
+    if (isRemote) callServer('apply_referral', { p_code: c }).catch((e: Error) => setError(e.message));
+    else dispatch({ type: 'referral/apply', code: c });
   };
 
   return (
@@ -103,11 +105,13 @@ export default function ReferralScreen() {
             <Text style={styles.reward}>+{REFERRAL_REWARD.toLocaleString('vi-VN')} Xu</Text>
           </View>
         ))}
-        <Button
-          title="Giả lập: một bạn dùng mã của bạn (demo)"
-          variant="ghost"
-          onPress={() => dispatch({ type: 'referral/simulate', name: DEMO_FRIENDS[state.invited.length % DEMO_FRIENDS.length] })}
-        />
+        {isRemote ? null : (
+          <Button
+            title="Giả lập: một bạn dùng mã của bạn (demo)"
+            variant="ghost"
+            onPress={() => dispatch({ type: 'referral/simulate', name: DEMO_FRIENDS[state.invited.length % DEMO_FRIENDS.length] })}
+          />
+        )}
       </View>
     </ScrollView>
   );

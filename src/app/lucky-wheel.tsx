@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Animated, Easing, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Circle, G, Path, Text as SvgText } from 'react-native-svg';
 
+import { isRemote } from '../backend/client';
 import { Button, Empty } from '../components/ui';
 import type { Voucher } from '../data/types';
 import { type SpinPrize, useStore } from '../store/AppStore';
@@ -48,27 +49,42 @@ const point = (deg: number, r: number) => {
 };
 
 export default function LuckyWheelScreen() {
-  const { state, dispatch, catalog } = useStore();
+  const { state, dispatch, callServer, catalog } = useStore();
   const { width } = useWindowDimensions();
   const size = Math.min(width - 40, 340);
   const [angle] = useState(() => new Animated.Value(0));
   const [spinning, setSpinning] = useState(false);
   const [result, setResult] = useState<string | null>(null);
+  const [error, setError] = useState('');
 
   if (!state.user)
     return <Empty icon="gift-outline" title="Đăng nhập để quay thưởng" action={{ title: 'Đăng nhập', onPress: () => router.push('/login') }} />;
 
   const done = state.lastSpinDay === dayKey(new Date(catalog.now));
   // Đang quay thì chưa hiện kết quả mới nhất trong lịch sử
-  const history = spinning ? state.spins.slice(1) : state.spins;
+  const history = spinning && done ? state.spins.slice(1) : state.spins;
 
   const spin = () => {
-    const i = pickSegment();
-    const prize = toPrize(SEGMENTS[i]);
     setSpinning(true);
     setResult(null);
+    setError('');
+    if (isRemote) {
+      // Máy chủ quay và cộng thưởng; vòng quay chỉ dừng đúng ô máy chủ trả về
+      callServer<number>('spin_wheel')
+        .then(animate)
+        .catch((e: Error) => {
+          setSpinning(false);
+          setError(e.message);
+        });
+      return;
+    }
+    const i = pickSegment();
     // Ghi thưởng ngay, nên thoát trang giữa chừng cũng không mất lượt
-    dispatch({ type: 'spin/result', day: dayKey(new Date()), prize });
+    dispatch({ type: 'spin/result', day: dayKey(new Date()), prize: toPrize(SEGMENTS[i]) });
+    animate(i);
+  };
+
+  const animate = (i: number) => {
     angle.setValue(0);
     Animated.timing(angle, {
       toValue: 360 * 5 - (i + 0.5) * STEP,
@@ -77,7 +93,7 @@ export default function LuckyWheelScreen() {
       useNativeDriver: true,
     }).start(() => {
       setSpinning(false);
-      setResult(prize.label);
+      setResult(SEGMENTS[i].label);
     });
   };
 
@@ -111,6 +127,7 @@ export default function LuckyWheelScreen() {
             <Text style={styles.resultText}>{result.startsWith('Chúc') ? result : `Bạn trúng ${result}!`}</Text>
           </View>
         ) : null}
+        {error ? <Text style={styles.heroSub}>{error}</Text> : null}
         <Button
           title={spinning ? 'Đang quay…' : done ? 'Hết lượt hôm nay · quay lại ngày mai' : 'Quay ngay'}
           variant="honey"

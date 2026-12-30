@@ -11,9 +11,9 @@ import { vnd } from '../utils/format';
 import { STATUS_LABEL } from './OrderCard';
 
 export function ChatBubble({ message, mine }: { message: ChatMessage; mine: boolean }) {
-  const { state, catalog } = useStore();
+  const { findOrder, catalog } = useStore();
   const product = message.productId ? catalog.getProduct(message.productId) : undefined;
-  const order = message.orderId ? state.orders.find((o) => o.id === message.orderId) : undefined;
+  const order = findOrder(message.orderId);
   const time = new Date(message.at);
   const hhmm = `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`;
 

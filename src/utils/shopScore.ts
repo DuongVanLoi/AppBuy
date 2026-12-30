@@ -1,3 +1,4 @@
+import { isRemote } from '../backend/client';
 import type { Shop, ShopRating } from '../data/types';
 
 export type ShopScore = { shipping: number; packing: number; service: number; overall: number; count: number };
@@ -7,7 +8,7 @@ export type ShopScore = { shipping: number; packing: number; service: number; ov
  * đánh giá thật của người dùng được cộng dồn vào.
  */
 export function shopScore(shop: Shop, ratings: ShopRating[] = []): ShopScore {
-  const baseCount = shop.ownerId ? 0 : Math.round(shop.followers / 40);
+  const baseCount = isRemote || shop.ownerId ? 0 : Math.round(shop.followers / 40);
   const base = { shipping: shop.rating - 0.1, packing: shop.rating, service: shop.rating + 0.05 };
   const avg = (k: 'shipping' | 'packing' | 'service') => {
     const sum = Math.min(5, base[k]) * baseCount + ratings.reduce((s, r) => s + r[k], 0);

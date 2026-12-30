@@ -8,7 +8,7 @@ import { ProductCard } from '../components/ProductCard';
 import { Empty, Tag } from '../components/ui';
 import { useStore } from '../store/AppStore';
 import { colors, fonts, themed } from '../theme';
-import { compact } from '../utils/format';
+import { compact, ratingText } from '../utils/format';
 
 /** Các shop đang theo dõi + bảng tin: sản phẩm mới và voucher của các shop đó. */
 export default function FollowingScreen() {
@@ -48,7 +48,7 @@ export default function FollowingScreen() {
               </Text>
             </View>
             <Text style={styles.meta}>
-              ★ {s.rating} · {compact(s.followers)} người theo dõi · {catalog.products.filter((p) => p.shopId === s.id).length} sản phẩm
+              ★ {ratingText(s.rating)} · {compact(s.followers)} người theo dõi · {catalog.products.filter((p) => p.shopId === s.id).length} sản phẩm
             </Text>
           </View>
           <Pressable style={styles.unfollow} onPress={() => dispatch({ type: 'shop/follow', shopId: s.id })} hitSlop={6}>

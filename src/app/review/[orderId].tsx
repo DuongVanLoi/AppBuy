@@ -33,6 +33,8 @@ export default function ReviewScreen() {
       dispatch({
         type: 'review/add',
         productId: i.productId,
+        orderId: order.id,
+        variantId: i.variantId,
         review: {
           user,
           rating: ratings[k] ?? 5,

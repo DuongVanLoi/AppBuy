@@ -10,7 +10,7 @@ import { Countdown, flashSaleEnd, Price } from '../../components/ui';
 import { banners, categories } from '../../data/catalog';
 import { useCatalog, useStore } from '../../store/AppStore';
 import { colors, fonts, radius, shadow, themed } from '../../theme';
-import { vnd } from '../../utils/format';
+import { ratingText, vnd } from '../../utils/format';
 import { recommend } from '../../utils/recommend';
 
 const GAP = 8;
@@ -210,6 +210,7 @@ function FlashSale() {
   const { products } = useCatalog();
   const items = products.filter((p) => p.flashSale);
   const [end] = useState(flashSaleEnd);
+  if (!items.length) return null;
   return (
     <View style={styles.block}>
       <View style={styles.blockHead}>
@@ -263,7 +264,7 @@ function MallShops() {
               {s.name}
             </Text>
             <Text style={styles.shopMeta}>
-              ★ {s.rating} · {s.isMall ? 'Mall' : 'Đối tác'}
+              ★ {ratingText(s.rating)} · {s.isMall ? 'Mall' : 'Đối tác'}
             </Text>
           </Pressable>
         ))}

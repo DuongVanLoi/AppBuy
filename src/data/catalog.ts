@@ -182,8 +182,8 @@ export const listPrice = (v: Variant) => v.originalPrice ?? v.price;
 /** Giá bán thực tế: áp dụng flash sale (nếu có) theo cùng tỉ lệ cho mọi phân loại. */
 export function unitPrice(p: Product, v: Variant): number {
   if (!p.flashSale) return v.price;
-  const ratio = p.flashSale.price / listPrice(p.variants[0]);
-  return Math.min(v.price, round(listPrice(v) * ratio));
+  // Nhân trước, chia sau để làm tròn giống hệt máy chủ (private.unit_price)
+  return Math.min(v.price, round((listPrice(v) * p.flashSale.price) / listPrice(p.variants[0])));
 }
 
 export const minPrice = (p: Product) => Math.min(...p.variants.map((v) => unitPrice(p, v)));

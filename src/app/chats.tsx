@@ -18,7 +18,7 @@ export default function ChatsScreen() {
   const rows = useMemo(
     () =>
       Object.entries(state.chats)
-        .filter(([, msgs]) => msgs.length)
+        .filter(([key, msgs]) => msgs.length && !key.includes('~')) // khóa có "~" là hội thoại phía shop
         .map(([shopId, msgs]) => ({ shopId, last: msgs[msgs.length - 1], unread: unreadIn(state, shopId, 'buyer') }))
         .filter((r) => !q || getShop(r.shopId)?.name.toLowerCase().includes(q.toLowerCase()))
         .sort((a, b) => b.last.at - a.last.at),

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Button, Empty } from '../../components/ui';
+import { isRemote } from '../../backend/client';
 import { useStore } from '../../store/AppStore';
 import { colors, fonts, themed } from '../../theme';
 import { vnd } from '../../utils/format';
@@ -62,6 +63,11 @@ export default function ReturnScreen() {
         <Text style={styles.title}>Số tiền hoàn lại</Text>
         <Text style={styles.refund}>{vnd(order.total)}</Text>
       </View>
+      {isRemote ? (
+        <Text style={[styles.infoText, { paddingHorizontal: 14, paddingTop: 10 }]}>
+          {order.payment === 'wallet' ? 'Khi shop đồng ý, tiền được hoàn vào Ví VHFresh Pay.' : 'Đơn COD: khi đồng ý trả hàng, shop hoàn tiền trực tiếp cho bạn. Hãy nhắn shop để thống nhất cách nhận tiền.'}
+        </Text>
+      ) : null}
       <Button title="Gửi yêu cầu" onPress={submit} disabled={!reason} style={{ margin: 12 }} />
     </ScrollView>
   );

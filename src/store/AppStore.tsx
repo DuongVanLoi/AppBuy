@@ -1,7 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Pressable, Text, View } from 'react-native';
 
+import { call, isRemote, supabase } from '../backend/client';
+import { EMPTY_MINE, fetchCatalog, fetchMine, isOptimistic, MOCK_ONLY, serverCall } from '../backend/sync';
 import {
   FREESHIP_THRESHOLD,
   getVariant,
@@ -46,13 +48,22 @@ import { colors } from '../theme';
 import { isLive, slotsFrom, slotStart } from '../utils/flash';
 import { uid } from '../utils/format';
 
-// Trạng thái app lưu trên máy (AsyncStorage) – toàn bộ là DỮ LIỆU MẪU.
-// Khi nối backend, thay các action bằng lời gọi API, giữ nguyên hook useStore()/useCatalog().
+// Hai chế độ, cùng một hook useStore():
+// - Chưa có khóa Supabase: mọi action xử lý ngay trên máy bằng DỮ LIỆU MẪU (reducer bên dưới).
+// - Có khóa: action được gửi lên máy chủ (backend/sync.ts), rồi tải lại dữ liệu thật; reducer chỉ dùng cho
+//   những thứ riêng của máy (giỏ hàng, lịch sử tìm…) và để hiện kết quả ngay với các thao tác nhẹ.
 
 type ChatSide = 'buyer' | 'shop';
 
-type State = {
+export type State = {
   hydrated: boolean;
+  /** Shop và sản phẩm từ máy chủ; null khi dùng dữ liệu mẫu hoặc chưa tải xong lần đầu. */
+  server: { products: Product[]; shops: Shop[] } | null;
+  /** Đơn của các shop mình quản lý, và đơn toàn sàn (quản trị viên). Chỉ có khi nối máy chủ. */
+  shopOrders: Order[];
+  adminOrders: Pick<Order, 'id' | 'shopId' | 'total' | 'status' | 'createdAt'>[];
+  /** Tên khách trong các hội thoại phía shop. */
+  chatNames: Record<string, string>;
   user: User | null;
   cart: CartItem[];
   favorites: string[];
@@ -108,6 +119,10 @@ const now = Date.now();
 
 const initialState: State = {
   hydrated: false,
+  server: null,
+  shopOrders: [],
+  adminOrders: [],
+  chatNames: {},
   user: null,
   cart: [],
   favorites: [],
@@ -172,6 +187,7 @@ const initialState: State = {
 
 export type Action =
   | { type: 'hydrate'; state: Partial<State> }
+  | { type: 'server/load'; patch: Partial<State> }
   | { type: 'login'; user: User }
   | { type: 'logout' }
   | { type: 'cart/add'; productId: string; variantId: string; qty: number }
@@ -187,12 +203,12 @@ export type Action =
   | { type: 'address/upsert'; address: Address }
   | { type: 'address/remove'; id: string }
   | { type: 'orders/place'; orders: Order[]; purchasedKeys: string[]; coinsUsed: number }
-  | { type: 'orders/status'; id: string; status: OrderStatus }
+  | { type: 'orders/status'; id: string; status: OrderStatus; code?: string }
   | { type: 'orders/reviewed'; id: string }
   | { type: 'return/request'; id: string; reason: string; note?: string }
   | { type: 'return/resolve'; id: string; approve: boolean }
-  | { type: 'review/add'; productId: string; review: Review }
-  | { type: 'review/reply'; productId: string; at: number; reply: string }
+  | { type: 'review/add'; productId: string; review: Review; orderId: string; variantId: string }
+  | { type: 'review/reply'; productId: string; at: number; reply: string; id?: string }
   | { type: 'product/upsert'; product: Product }
   | { type: 'product/toggleHidden'; productId: string }
   | { type: 'notif/readAll' }
@@ -273,11 +289,16 @@ function buildCatalog(state: Pick<State, 'productEdits' | 'customProducts' | 'us
 }
 
 function findProduct(state: State, id: string): Product | undefined {
+  if (state.server) return state.server.products.find((p) => p.id === id);
   return state.customProducts.find((p) => p.id === id) ?? state.productEdits[id] ?? seedProducts.find((p) => p.id === id);
 }
 
 /** Ghi lại một sản phẩm đã đổi vào đúng nơi (sản phẩm mới hoặc bản sửa của sản phẩm có sẵn). */
-function writeProduct(state: State, product: Product): Pick<State, 'productEdits' | 'customProducts'> {
+function writeProduct(state: State, product: Product): Partial<State> & Pick<State, 'productEdits' | 'customProducts'> {
+  if (state.server) {
+    const { productEdits, customProducts, server } = state;
+    return { productEdits, customProducts, server: { ...server, products: server.products.map((p) => (p.id === product.id ? product : p)) } };
+  }
   if (state.customProducts.some((p) => p.id === product.id)) {
     return { productEdits: state.productEdits, customProducts: state.customProducts.map((p) => (p.id === product.id ? product : p)) };
   }
@@ -364,6 +385,7 @@ const DAY = 24 * 3600_000;
 
 /** Mã giới thiệu cố định của một tài khoản. */
 export function referralCodeOf(user: User): string {
+  if (user.referralCode) return user.referralCode;
   let h = 0;
   for (const c of user.id + user.phone) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return `VH${h.toString(36).toUpperCase().slice(0, 6).padEnd(6, '0')}`;
@@ -448,10 +470,12 @@ function reducer(state: State, action: Action): State {
   switch (action.type) {
     case 'hydrate':
       return { ...state, ...action.state, hydrated: true };
+    case 'server/load':
+      return { ...state, ...action.patch };
     case 'login':
       return { ...state, user: action.user };
     case 'logout':
-      return { ...state, user: null };
+      return isRemote ? { ...state, ...EMPTY_MINE } : { ...state, user: null };
 
     case 'cart/add': {
       const key = `${action.productId}:${action.variantId}`;
@@ -887,7 +911,7 @@ function reducer(state: State, action: Action): State {
   }
 }
 
-const STORAGE_KEY = 'vhfresh-state-v1';
+const STORAGE_KEY = isRemote ? 'vhfresh-remote-v1' : 'vhfresh-state-v1';
 
 /** Số tin chưa đọc của một hội thoại, nhìn từ phía `side`. */
 export function unreadIn(state: Pick<State, 'chats' | 'chatRead'>, shopId: string, side: ChatSide): number {
@@ -916,6 +940,12 @@ type Catalog = {
 type Store = {
   state: State;
   dispatch: React.Dispatch<Action>;
+  /** Gọi thẳng máy chủ khi màn hình cần kết quả hoặc cần tự hiện lỗi; xong thì tải lại dữ liệu. */
+  callServer: <T = void>(fn: string, args?: Record<string, unknown>) => Promise<T>;
+  /** Shop đang mở trong Kênh người bán. */
+  sellerShop: Shop | undefined;
+  /** Tìm đơn trong đơn mua và đơn của shop mình. */
+  findOrder: (id?: string) => Order | undefined;
   catalog: Catalog;
   cartCount: number;
   unreadCount: number;
@@ -925,7 +955,8 @@ type Store = {
 const Ctx = createContext<Store | null>(null);
 
 export function AppStoreProvider({ children }: { children: React.ReactNode }) {
-  const [state, dispatch] = useReducer(reducer, initialState);
+  const [state, localDispatch] = useReducer(reducer, isRemote ? { ...initialState, ...EMPTY_MINE } : initialState);
+  const { dispatch, callServer, refresh, error, clearError } = useBackend(state, localDispatch);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -935,7 +966,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     const run = () => {
       const t = Date.now();
       setNow(t);
-      dispatch({ type: 'tick', now: t });
+      if (!isRemote) localDispatch({ type: 'tick', now: t });
     };
     const first = setTimeout(run, 0);
     const timer = setInterval(run, 30_000);
@@ -947,8 +978,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY)
-      .then((raw) => dispatch({ type: 'hydrate', state: raw ? JSON.parse(raw) : {} }))
-      .catch(() => dispatch({ type: 'hydrate', state: {} }));
+      .then((raw) => localDispatch({ type: 'hydrate', state: raw ? JSON.parse(raw) : {} }))
+      .catch(() => localDispatch({ type: 'hydrate', state: {} }));
   }, []);
 
   useEffect(() => {
@@ -960,11 +991,12 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }, 300);
   }, [state]);
 
-  const { productEdits, customProducts, userReviews, customShops, shopVouchers, customDeals, removedDeals, questions, flashEntries, shopEdits } = state;
+  const { productEdits, customProducts, userReviews, customShops, shopVouchers, customDeals, removedDeals, questions, flashEntries, shopEdits, server } = state;
   const catalog = useMemo<Catalog>(() => {
     const liveSlot = slotsFrom(now, 1)[0].key;
-    const live = new Map([...platformFlashPicks(liveSlot), ...flashEntries.filter((e) => isLive(e.slot, now))].map((e) => [e.productId, e]));
-    const all = buildCatalog({ productEdits, customProducts, userReviews }).map((p) => {
+    const live = new Map([...(isRemote ? [] : platformFlashPicks(liveSlot)), ...flashEntries.filter((e) => isLive(e.slot, now) && e.sold < e.total)].map((e) => [e.productId, e]));
+    const base = isRemote ? (server?.products ?? []) : buildCatalog({ productEdits, customProducts, userReviews });
+    const all = base.map((p) => {
       const e = live.get(p.id);
       // Sản phẩm người bán đăng ký vào khung giờ đang diễn ra: áp giá Flash Sale
       const q = e ? { ...p, flashSale: { price: e.price, total: e.total, stockLeft: Math.max(0, e.total - e.sold) } } : p;
@@ -972,7 +1004,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       return q.flashSale && q.flashSale.price >= listPrice(q.variants[0]) ? { ...q, flashSale: undefined } : q;
     });
     const byId = new Map(all.map((p) => [p.id, p]));
-    const shops = [...seedShops.map((x) => (shopEdits[x.id] ? { ...x, ...shopEdits[x.id] } : x)), ...customShops];
+    const shops = isRemote ? (server?.shops ?? []) : [...seedShops.map((x) => (shopEdits[x.id] ? { ...x, ...shopEdits[x.id] } : x)), ...customShops];
     const shopById = new Map(shops.map((s) => [s.id, s]));
     const shopOpen = (id: string) => {
       const st = shopById.get(id)?.status;
@@ -986,34 +1018,167 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       shops: shops.filter((x) => !x.status || x.status === 'active'),
       getShop: (id) => shopById.get(id),
       now,
-      vouchers: [...seedVouchers, ...shopVouchers],
-      deals: [...seedDeals.filter((d) => !removedDeals.includes(d.id)), ...customDeals],
-      questionsFor: (id) => [...(questions[id] ?? []), ...(seedQuestions[id] ?? [])],
+      vouchers: isRemote ? shopVouchers : [...seedVouchers, ...shopVouchers],
+      deals: isRemote ? customDeals : [...seedDeals.filter((d) => !removedDeals.includes(d.id)), ...customDeals],
+      questionsFor: (id) => [...(questions[id] ?? []), ...(isRemote ? [] : (seedQuestions[id] ?? []))],
     };
-  }, [productEdits, customProducts, userReviews, customShops, shopVouchers, customDeals, removedDeals, questions, flashEntries, shopEdits, now]);
+  }, [productEdits, customProducts, userReviews, customShops, shopVouchers, customDeals, removedDeals, questions, flashEntries, shopEdits, server, now]);
 
   const value = useMemo<Store>(
     () => ({
       state,
       dispatch,
+      callServer,
+      sellerShop: isRemote
+        ? (state.server?.shops.find((s) => s.managed && s.id === state.sellerShopId) ?? state.server?.shops.find((s) => s.managed))
+        : state.sellerShopId ? catalog.getShop(state.sellerShopId) : undefined,
+      findOrder: (id) => state.orders.find((o) => o.id === id) ?? state.shopOrders.find((o) => o.id === id),
       catalog,
       cartCount: state.cart.filter((c) => catalog.getProduct(c.productId)).length,
       unreadCount: state.notifications.filter((n) => !n.read).length,
-      chatUnread: Object.keys(state.chats).reduce((s, shopId) => s + unreadIn(state, shopId, 'buyer'), 0),
+      chatUnread: Object.keys(state.chats).filter((k) => !k.includes('~')).reduce((s, shopId) => s + unreadIn(state, shopId, 'buyer'), 0),
     }),
-    [state, catalog],
+    [state, catalog, dispatch, callServer],
   );
 
   // Chờ đọc xong dữ liệu đã lưu rồi mới hiện màn hình, để form và trạng thái đăng nhập không bị khởi tạo rỗng.
-  return <Ctx.Provider value={value}>{state.hydrated ? children : <Splash />}</Ctx.Provider>;
+  const ready = state.hydrated && (!isRemote || state.server !== null);
+  return (
+    <Ctx.Provider value={value}>
+      {ready ? children : <Splash error={state.hydrated ? error : null} onRetry={refresh} />}
+      {ready && error ? <ErrorBar text={error} onClose={clearError} /> : null}
+    </Ctx.Provider>
+  );
 }
 
-function Splash() {
+function Splash({ error, onRetry }: { error: string | null; onRetry: () => void }) {
   return (
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg }}>
-      <ActivityIndicator color={colors.green700} />
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 24, backgroundColor: colors.bg }}>
+      {error ? (
+        <>
+          <Text style={{ color: colors.ink, textAlign: 'center' }}>{error}</Text>
+          <Pressable onPress={onRetry} style={{ backgroundColor: colors.fill700, borderRadius: 8, paddingHorizontal: 20, paddingVertical: 12 }}>
+            <Text style={{ color: colors.white }}>Thử lại</Text>
+          </Pressable>
+        </>
+      ) : (
+        <ActivityIndicator color={colors.green700} />
+      )}
     </View>
   );
+}
+
+/** Thanh báo lỗi từ máy chủ, tự ẩn sau vài giây. */
+function ErrorBar({ text, onClose }: { text: string; onClose: () => void }) {
+  useEffect(() => {
+    const t = setTimeout(onClose, 6000);
+    return () => clearTimeout(t);
+  }, [text, onClose]);
+  return (
+    <Pressable
+      onPress={onClose}
+      accessibilityRole="alert"
+      style={{ position: 'absolute', left: 12, right: 12, bottom: 90, backgroundColor: colors.fillRed, borderRadius: 8, padding: 12 }}
+    >
+      <Text style={{ color: colors.white, textAlign: 'center' }}>{text}</Text>
+    </Pressable>
+  );
+}
+
+/**
+ * Nối store với máy chủ: gửi action theo thứ tự, tải lại dữ liệu sau mỗi thay đổi, khi có tín hiệu tức thì (bảng pings),
+ * khi mở lại app và mỗi phút. Ở chế độ dữ liệu mẫu thì chỉ chuyển action thẳng vào reducer.
+ */
+function useBackend(state: State, localDispatch: React.Dispatch<Action>) {
+  const [error, setError] = useState<string | null>(null);
+  const [uid, setUid] = useState<string | null | undefined>(undefined); // undefined: chưa đọc xong phiên đăng nhập
+  const latest = useRef(state);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const pending = useRef(0);
+  const version = useRef(0);
+  const uidRef = useRef(uid);
+  useEffect(() => {
+    latest.current = state;
+    uidRef.current = uid;
+  });
+  const hydrated = state.hydrated;
+
+  const refresh = useCallback(async () => {
+    if (!isRemote || uidRef.current === undefined) return;
+    const v = ++version.current;
+    const who = uidRef.current;
+    try {
+      const [catalog, mine] = await Promise.all([fetchCatalog(), who ? fetchMine() : Promise.resolve(EMPTY_MINE)]);
+      // Có thay đổi đang gửi, đã đổi tài khoản, hoặc có lượt tải mới hơn: bỏ kết quả cũ
+      if (pending.current > 0 || v !== version.current || who !== uidRef.current) return;
+      localDispatch({ type: 'server/load', patch: { ...catalog, ...mine } });
+      if (!latest.current.server) setError(null);
+    } catch (e) {
+      if (!latest.current.server) setError((e as Error).message);
+    }
+  }, [localDispatch]);
+
+  /** Xếp hàng một lời gọi máy chủ; lời gọi cuối cùng xong thì tải lại dữ liệu. */
+  const enqueue = useCallback(
+    <T,>(job: () => Promise<T>): Promise<T> => {
+      pending.current += 1;
+      const run = queue.current.then(job);
+      queue.current = run.catch(() => {});
+      return run.finally(() => {
+        pending.current -= 1;
+        if (pending.current === 0) refresh();
+      });
+    },
+    [refresh],
+  );
+
+  const callServer = useCallback(<T = void,>(fn: string, args?: Record<string, unknown>) => enqueue(() => call<T>(fn, args)), [enqueue]);
+
+  const dispatch = useCallback(
+    (action: Action) => {
+      if (!isRemote) return localDispatch(action);
+      if (MOCK_ONLY.has(action.type)) return;
+      if (action.type === 'logout') supabase?.auth.signOut({ scope: 'local' });
+      const job = serverCall(action, latest.current);
+      if (!job) return localDispatch(action);
+      if (isOptimistic(action)) localDispatch(action);
+      enqueue(job).catch((e: Error) => setError(e.message));
+    },
+    [enqueue, localDispatch],
+  );
+
+  // Phiên đăng nhập
+  useEffect(() => {
+    if (!supabase) return;
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => setUid(session?.user.id ?? null));
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  // Tải dữ liệu khi mở app, đăng nhập, đăng xuất; nghe tín hiệu cập nhật của mình
+  useEffect(() => {
+    if (!supabase || !hydrated || uid === undefined) return;
+    if (latest.current.user && latest.current.user.id !== uid) localDispatch({ type: 'server/load', patch: EMPTY_MINE });
+    const first = setTimeout(refresh, 0);
+    const timer = setInterval(refresh, 60_000);
+    const app = AppState.addEventListener('change', (s) => {
+      if (s === 'active') {
+        supabase?.auth.startAutoRefresh();
+        refresh();
+      } else supabase?.auth.stopAutoRefresh();
+    });
+    const channel = uid
+      ? supabase.channel(`pings-${uid}`).on('postgres_changes', { event: '*', schema: 'public', table: 'pings', filter: `user_id=eq.${uid}` }, () => refresh()).subscribe()
+      : null;
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+      app.remove();
+      if (channel) supabase?.removeChannel(channel);
+    };
+  }, [uid, hydrated, refresh, localDispatch]);
+
+  const clearError = useCallback(() => setError(null), []);
+  return { dispatch, callServer, refresh, error, clearError };
 }
 
 export function useStore(): Store {

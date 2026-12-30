@@ -2,16 +2,17 @@ import { Image } from 'expo-image';
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { isRemote, sendOtp as requestOtp, verifyOtp } from '../backend/client';
 import { Button } from '../components/ui';
 import { useStore } from '../store/AppStore';
 import { colors, fonts, themed } from '../theme';
 import { uid } from '../utils/format';
 import { goBack } from '../utils/nav';
 
-// Bản demo: đăng nhập bằng số điện thoại + mã OTP giả (123456).
-// Khi nối Supabase: dùng supabase.auth.signInWithOtp({ phone }) và verifyOtp.
+// Có máy chủ: mã OTP gửi qua SMS (Supabase Auth). Dữ liệu mẫu: mã giả 123456.
 export default function LoginScreen() {
-  const { dispatch } = useStore();
+  const { dispatch, callServer } = useStore();
+  const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<'phone' | 'otp'>('phone');
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
@@ -22,10 +23,27 @@ export default function LoginScreen() {
   const sendOtp = () => {
     if (!validPhone) return setError('Số điện thoại gồm 10 số, bắt đầu bằng 0.');
     setError('');
-    setStep('otp');
+    if (!isRemote) return setStep('otp');
+    setBusy(true);
+    requestOtp(phone.trim())
+      .then(() => setStep('otp'))
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setBusy(false));
   };
 
   const verify = () => {
+    if (isRemote) {
+      setError('');
+      setBusy(true);
+      verifyOtp(phone.trim(), otp)
+        .then(() => {
+          if (name.trim()) callServer('update_profile', { p: { name: name.trim() } }).catch(() => {});
+          goBack();
+        })
+        .catch((e: Error) => setError(e.message))
+        .finally(() => setBusy(false));
+      return;
+    }
     if (otp !== '123456') return setError('Mã OTP không đúng.');
     dispatch({ type: 'login', user: { id: uid('U'), phone: phone.trim(), name: name.trim() || 'Khách hàng VHFresh' } });
     goBack();
@@ -51,7 +69,7 @@ export default function LoginScreen() {
             />
             <TextInput value={name} onChangeText={setName} placeholder="Họ tên (không bắt buộc)" placeholderTextColor={colors.ink3} style={styles.input} />
             {error ? <Text style={styles.error}>{error}</Text> : null}
-            <Button title="Tiếp tục" onPress={sendOtp} disabled={!phone} />
+            <Button title="Tiếp tục" onPress={sendOtp} disabled={!phone} loading={busy} />
           </View>
         ) : (
           <View style={{ width: '100%', gap: 12, marginTop: 28 }}>
@@ -66,10 +84,10 @@ export default function LoginScreen() {
               maxLength={6}
               autoFocus
             />
-            <Text style={styles.demo}>Bản demo: nhập 123456</Text>
+            {isRemote ? null : <Text style={styles.demo}>Bản demo: nhập 123456</Text>}
             {error ? <Text style={styles.error}>{error}</Text> : null}
-            <Button title="Đăng nhập" onPress={verify} disabled={otp.length < 6} />
-            <Button title="Đổi số điện thoại" variant="ghost" onPress={() => setStep('phone')} />
+            <Button title="Đăng nhập" onPress={verify} disabled={otp.length < 6} loading={busy} />
+            <Button title="Đổi số điện thoại" variant="ghost" onPress={() => { setStep('phone'); setOtp(''); setError(''); }} />
           </View>
         )}
       </ScrollView>

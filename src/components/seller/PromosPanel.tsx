@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { Voucher } from '../../data/types';
+import { isRemote } from '../../backend/client';
 import { useStore } from '../../store/AppStore';
 import { colors, fonts, themed } from '../../theme';
 import { uid, vnd } from '../../utils/format';
@@ -122,10 +123,10 @@ export function PromosPanel({ shopId }: { shopId: string }) {
               <Text style={styles.vCode}>{v.code}</Text>
               <Text style={styles.vText}>{v.title}</Text>
               <Text style={styles.muted}>
-                Đơn từ {vnd(v.minOrder)} · HSD {v.expiresInDays} ngày{v.createdAt ? '' : ' · Mã mẫu'}
+                Đơn từ {vnd(v.minOrder)} · HSD {v.expiresInDays} ngày{v.createdAt || isRemote ? '' : ' · Mã mẫu'}
               </Text>
             </View>
-            {v.createdAt ? (
+            {v.createdAt || isRemote ? (
               <Pressable onPress={() => dispatch({ type: 'voucher/delete', id: v.id })} hitSlop={8}>
                 <Ionicons name="trash-outline" size={20} color={colors.red} />
               </Pressable>

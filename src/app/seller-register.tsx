@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { isRemote, upload } from '../backend/client';
 import { Button, Empty } from '../components/ui';
 import { seedShops } from '../data/catalog';
 import { useStore } from '../store/AppStore';
@@ -14,9 +15,10 @@ import { pickImage } from '../utils/media';
 const PROVINCES = ['TP. Hồ Chí Minh', 'Hà Nội', 'Đà Nẵng', 'Cần Thơ', 'Hải Phòng', 'Đắk Lắk', 'Lâm Đồng', 'Khánh Hòa'];
 const DEFAULT_LOGO = seedShops[0].logo;
 
-/** Đăng ký mở shop trên VHFresh (dữ liệu mẫu, chưa có bước duyệt hồ sơ). */
+/** Đăng ký mở shop trên VHFresh; quản trị viên duyệt thì shop mới hiện với người mua. */
 export default function SellerRegister() {
-  const { state, dispatch } = useStore();
+  const { state, dispatch, callServer } = useStore();
+  const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
   const [location, setLocation] = useState(PROVINCES[0]);
   const [description, setDescription] = useState('');
@@ -37,13 +39,30 @@ export default function SellerRegister() {
   }
   const mine = state.customShops.find((s) => s.ownerId === state.user!.id);
 
+  // Có máy chủ: chỉ hiện các shop mình được quản lý (quản trị viên có thêm shop của sàn)
+  const others = isRemote ? (state.server?.shops ?? []).filter((s) => s.managed && s.id !== mine?.id) : seedShops;
+
   const submit = () => {
     const n = name.trim();
     if (n.length < 3) return setError('Tên shop cần ít nhất 3 ký tự.');
-    if (state.customShops.some((s) => s.name.toLowerCase() === n.toLowerCase()) || seedShops.some((s) => s.name.toLowerCase() === n.toLowerCase()))
+    if (state.customShops.some((s) => s.name.toLowerCase() === n.toLowerCase()) || others.some((s) => s.name.toLowerCase() === n.toLowerCase()))
       return setError('Tên shop đã tồn tại, vui lòng chọn tên khác.');
     if (!/^0\d{9}$/.test(phone.replace(/\s/g, ''))) return setError('Số điện thoại liên hệ không hợp lệ.');
     if (!agree) return setError('Vui lòng đồng ý với Quy định dành cho người bán.');
+    if (isRemote) {
+      setError('');
+      setBusy(true);
+      (async () => {
+        const id = await callServer<string>('register_shop', {
+          p: { name: n, phone: phone.replace(/\s/g, ''), location, description: description.trim(), logo: await upload(logo ?? DEFAULT_LOGO) },
+        });
+        dispatch({ type: 'seller/use', shopId: id });
+        router.replace('/seller');
+      })()
+        .catch((e: Error) => setError(e.message))
+        .finally(() => setBusy(false));
+      return;
+    }
     dispatch({
       type: 'shop/register',
       shop: {
@@ -118,12 +137,12 @@ export default function SellerRegister() {
               </Pressable>
             </View>
             {error ? <Text style={styles.error}>{error}</Text> : null}
-            <Button title="Đăng ký mở shop" onPress={submit} style={{ margin: 12 }} />
+            <Button title="Đăng ký mở shop" onPress={submit} loading={busy} style={{ margin: 12 }} />
           </>
         )}
 
-        <Text style={styles.section}>Hoặc quản lý shop mẫu (demo)</Text>
-        {seedShops.map((s) => (
+        {others.length ? <Text style={styles.section}>{isRemote ? 'Shop bạn quản lý' : 'Hoặc quản lý shop mẫu (demo)'}</Text> : null}
+        {others.map((s) => (
           <Pressable
             key={s.id}
             style={styles.demoRow}

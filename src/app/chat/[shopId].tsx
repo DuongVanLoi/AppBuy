@@ -5,10 +5,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { isRemote } from '../../backend/client';
+import { chatKey } from '../../backend/sync';
 import { ChatBubble } from '../../components/ChatBubble';
 import { minPrice } from '../../data/catalog';
 import { autoReply, QUICK_QUESTIONS, SELLER_QUICK_REPLIES } from '../../data/chatbot';
 import type { ChatMessage } from '../../data/types';
+import { Empty } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
 import { colors, fonts, themed } from '../../theme';
 import { uid, vnd } from '../../utils/format';
@@ -23,13 +26,15 @@ const makeMessage = (from: ChatMessage['from'], extra: Partial<ChatMessage>): Ch
 });
 
 export default function ChatScreen() {
-  const params = useLocalSearchParams<{ shopId: string; as?: string; productId?: string; orderId?: string }>();
+  const params = useLocalSearchParams<{ shopId: string; as?: string; buyerId?: string; productId?: string; orderId?: string }>();
   const { shopId } = params;
   const asSeller = params.as === 'seller';
   const insets = useSafeAreaInsets();
-  const { state, dispatch, catalog } = useStore();
+  const { state, dispatch, findOrder, catalog } = useStore();
   const shop = catalog.getShop(shopId);
-  const messages = state.chats[shopId] ?? [];
+  // Mỗi khách của shop là một hội thoại riêng
+  const key = chatKey(shopId, asSeller ? params.buyerId : undefined);
+  const messages = state.chats[key] ?? [];
   const [text, setText] = useState('');
   const [typing, setTyping] = useState(false);
   const [attachProduct, setAttachProduct] = useState(params.productId);
@@ -40,13 +45,13 @@ export default function ChatScreen() {
   const me: ChatMessage['from'] = asSeller ? 'shop' : 'me';
   const side = asSeller ? 'shop' : 'buyer';
   const product = attachProduct ? catalog.getProduct(attachProduct) : undefined;
-  const order = attachOrder ? state.orders.find((o) => o.id === attachOrder) : undefined;
-  const buyerName = state.user?.name ?? 'Khách hàng';
+  const order = findOrder(attachOrder);
+  const buyerName = state.chatNames[key] ?? state.user?.name ?? 'Khách hàng';
 
   // Đánh dấu đã đọc khi mở hoặc khi có tin mới
   useEffect(() => {
-    dispatch({ type: 'chat/read', shopId, side });
-  }, [dispatch, shopId, side, messages.length]);
+    dispatch({ type: 'chat/read', shopId: key, side });
+  }, [dispatch, key, side, messages.length]);
 
   useEffect(() => {
     const t = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
@@ -58,9 +63,9 @@ export default function ChatScreen() {
   }, []);
 
   const send = (extra: Partial<ChatMessage>) => {
-    dispatch({ type: 'chat/send', shopId, message: makeMessage(me, extra) });
-    // Bản demo: khi người mua nhắn, shop tự trả lời sau ~1,5 giây
-    if (!asSeller) {
+    dispatch({ type: 'chat/send', shopId: key, message: makeMessage(me, extra) });
+    // Dữ liệu mẫu: khi người mua nhắn, shop tự trả lời sau ~1,5 giây
+    if (!asSeller && !isRemote) {
       if (replyTimer.current) clearTimeout(replyTimer.current);
       setTyping(true);
       replyTimer.current = setTimeout(() => {
@@ -81,6 +86,9 @@ export default function ChatScreen() {
     const uri = await pickImage();
     if (uri) send({ image: uri });
   };
+
+  if (isRemote && !state.user)
+    return <Empty icon="chatbubbles-outline" title="Đăng nhập để nhắn tin với shop" action={{ title: 'Đăng nhập', onPress: () => router.push('/login') }} />;
 
   const quick = asSeller ? SELLER_QUICK_REPLIES : QUICK_QUESTIONS;
   const title = asSeller ? buyerName : (shop?.name ?? 'Chat');

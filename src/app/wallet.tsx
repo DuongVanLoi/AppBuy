@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import React from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { isRemote } from '../backend/client';
 import { useStore } from '../store/AppStore';
 import { colors, fonts, themed } from '../theme';
 import { formatDate, vnd } from '../utils/format';
@@ -20,6 +21,8 @@ export default function WalletScreen() {
             <Text style={styles.heroValue}>{vnd(state.wallet)}</Text>
             <Text style={styles.heroSub}>Nhận tiền hoàn khi hủy đơn / trả hàng · Dùng để thanh toán đơn mới</Text>
           </View>
+          {isRemote ? null : (
+          <>
           <View style={styles.actions}>
             {[100000, 500000].map((a) => (
               <Pressable key={a} style={styles.action} onPress={() => dispatch({ type: 'wallet/topup', amount: a })}>
@@ -29,6 +32,8 @@ export default function WalletScreen() {
             ))}
           </View>
           <Text style={styles.demo}>Bản demo: nạp tiền chỉ cộng số dư giả lập, không trừ tiền thật.</Text>
+          </>
+          )}
           <Text style={styles.historyTitle}>Lịch sử giao dịch</Text>
         </View>
       }

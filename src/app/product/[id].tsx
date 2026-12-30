@@ -13,7 +13,7 @@ import { SheetMode, VariantSheet } from '../../components/VariantSheet';
 import { FREESHIP_THRESHOLD, minOriginal, minPrice, unitPrice } from '../../data/catalog';
 import { SUBSCRIPTION_DISCOUNT, useStore } from '../../store/AppStore';
 import { colors, fonts, radius, themed } from '../../theme';
-import { compact, discountPercent, formatDate, vnd } from '../../utils/format';
+import { compact, discountPercent, formatDate, ratingText, vnd } from '../../utils/format';
 
 export default function ProductScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -130,7 +130,7 @@ export default function ProductScreen() {
           <View style={styles.metaRow}>
             <Stars value={product.rating} />
             <Text style={styles.meta}>
-              {product.rating.toFixed(1)} | {compact(product.ratingCount)} đánh giá | Đã bán {compact(product.sold)}
+              {ratingText(product.rating)} | {compact(product.ratingCount)} đánh giá | Đã bán {compact(product.sold)}
             </Text>
             <Pressable onPress={() => dispatch({ type: 'fav/toggle', productId: product.id })} hitSlop={10} style={{ marginLeft: 'auto' }}>
               <Ionicons name={liked ? 'heart' : 'heart-outline'} size={24} color={liked ? colors.red : colors.ink3} />
@@ -217,7 +217,7 @@ export default function ProductScreen() {
           <View style={{ flex: 1 }}>
             <Text style={styles.shopName}>{shop.name}</Text>
             <Text style={styles.meta}>
-              {shop.location} · {shopProductCount} sản phẩm · ★ {shop.rating}
+              {shop.location} · {shopProductCount} sản phẩm · ★ {ratingText(shop.rating)}
             </Text>
           </View>
           <Pressable style={styles.shopBtn} onPress={() => router.push({ pathname: '/shop/[id]', params: { id: shop.id } })}>
@@ -243,7 +243,7 @@ export default function ProductScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Text style={styles.sectionTitle}>Đánh giá sản phẩm</Text>
             <Text style={styles.meta}>
-              ★ {product.rating.toFixed(1)}/5 ({compact(product.ratingCount)})
+              ★ {product.rating ? `${product.rating.toFixed(1)}/5` : 'Mới'} ({compact(product.ratingCount)})
             </Text>
           </View>
           {product.reviews.length === 0 ? <Text style={styles.meta}>Chưa có đánh giá nào.</Text> : null}

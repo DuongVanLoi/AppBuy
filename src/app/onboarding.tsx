@@ -27,7 +27,7 @@ const SLIDES: { icon: IconName; title: string; body: string; points: string[] }[
     icon: 'car',
     title: 'Giao tận nhà, yên tâm mua',
     body: 'Theo dõi đơn từng chặng, thanh toán khi nhận hàng hoặc ví VHFresh Pay.',
-    points: ['Freeship đơn từ 1.000.000đ', 'Đổi trả trong 7 ngày', 'Hoàn tiền nhanh về ví'],
+    points: ['Freeship đơn từ 1.000.000đ', 'Đổi trả trong 7 ngày', 'Hoàn tiền khi trả hàng'],
   },
 ];
 

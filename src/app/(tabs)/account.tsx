@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Badge, CartButton, Row } from '../../components/ui';
 import type { OrderStatus } from '../../data/types';
+import { isRemote } from '../../backend/client';
 import { useStore } from '../../store/AppStore';
 import { colors, fonts, themed } from '../../theme';
 
@@ -104,12 +105,14 @@ export default function AccountScreen() {
           value={{ system: 'Theo máy', light: 'Sáng', dark: 'Tối' }[state.themeMode]}
           onPress={() => router.push('/appearance')}
         />
-        <Row icon="shield-checkmark-outline" label="Quản trị sàn (demo)" onPress={() => router.push('/admin')} />
+        {!isRemote || user?.isAdmin ? (
+          <Row icon="shield-checkmark-outline" label={isRemote ? 'Quản trị sàn' : 'Quản trị sàn (demo)'} onPress={() => router.push('/admin')} />
+        ) : null}
         <Row icon="call-outline" label="Hotline 0936 658 231" onPress={() => Linking.openURL('tel:0936658231')} />
         <Row icon="globe-outline" label="Website vhfresh.com.vn" onPress={() => Linking.openURL('https://vhfresh.com.vn')} />
         {user ? <Row icon="log-out-outline" label="Đăng xuất" danger onPress={() => dispatch({ type: 'logout' })} /> : null}
       </View>
-      <Text style={styles.version}>VHFresh · phiên bản 1.0.0 (demo)</Text>
+      <Text style={styles.version}>VHFresh · phiên bản 1.0.0{isRemote ? '' : ' (demo)'}</Text>
     </ScrollView>
   );
 }

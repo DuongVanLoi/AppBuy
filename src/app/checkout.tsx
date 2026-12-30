@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { isRemote, uuid } from "../backend/client";
 import { Button, Empty, Tag } from "../components/ui";
 import { bestDeal, FREESHIP_THRESHOLD, shippingMethods, unitPrice, voucherDiscount } from "../data/catalog";
 import { addressLine, ZONE_LABEL, zoneFee } from "../data/regions";
@@ -26,7 +27,7 @@ import { uid, vnd } from "../utils/format";
 
 export default function CheckoutScreen() {
   const insets = useSafeAreaInsets();
-  const { state, dispatch } = useStore();
+  const { state, dispatch, callServer } = useStore();
   const { getShop, vouchers, deals } = useCatalog();
   const { lines } = useCartLines();
   const selected = lines.filter((l) => l.selected);
@@ -43,6 +44,9 @@ export default function CheckoutScreen() {
     null | "voucher" | "payment" | { shipFor: string }
   >(null);
   const [placing, setPlacing] = useState(false);
+  const [error, setError] = useState("");
+  // Bấm lại sau khi mất mạng vẫn dùng mã cũ, nên máy chủ không tạo đơn lần hai
+  const [requestId] = useState(uuid);
   const [useCoins, setUseCoins] = useState(false);
   const [wantInvoice, setWantInvoice] = useState(false);
   const [invoice, setInvoice] = useState(state.invoiceInfo ?? EMPTY_INVOICE);
@@ -128,7 +132,43 @@ export default function CheckoutScreen() {
     );
   }
 
+  const placeRemote = async (inv: Order["invoice"]) => {
+    setError("");
+    setPlacing(true);
+    try {
+      const done = await callServer<{ orderIds: string[]; total: number }>("place_order", {
+        p: {
+          requestId,
+          addressId: address.id,
+          payment,
+          useCoins,
+          platformVoucherId: platformDiscount > 0 ? platformVoucherId : null,
+          expectedTotal: total,
+          invoice: inv ?? null,
+          groups: groups.map((g) => ({
+            shopId: g.shopId,
+            method: g.method.id,
+            note: notes[g.shopId] ?? null,
+            items: g.items.map((l) => ({ productId: l.productId, variantId: l.variantId, qty: l.qty })),
+          })),
+        },
+      });
+      router.replace({
+        pathname: "/order-success",
+        params: { total: String(done.total), count: String(done.orderIds.length), payment },
+      });
+      dispatch({ type: "cart/remove", keys: selected.map((l) => l.key) });
+    } catch (e) {
+      setError((e as Error).message);
+      setPlacing(false);
+    }
+  };
+
   const placeOrder = () => {
+    if (isRemote && !state.user) {
+      router.push("/login");
+      return;
+    }
     if (!address) {
       router.push("/address-form");
       return;
@@ -141,6 +181,10 @@ export default function CheckoutScreen() {
     const inv = wantInvoice
       ? { company: invoice.company.trim(), taxCode: invoice.taxCode.trim(), address: invoice.address.trim(), email: invoice.email.trim() }
       : undefined;
+    if (isRemote) {
+      placeRemote(inv);
+      return;
+    }
     if (inv) dispatch({ type: "invoice/save", info: inv });
     setPlacing(true);
     const now = Date.now();
@@ -197,11 +241,13 @@ export default function CheckoutScreen() {
   };
 
   const platformOptions = vouchers.filter((v) => !v.shopId);
+  // Chưa nối cổng thanh toán nên bản thật chỉ nhận COD và số dư ví
+  const payments = isRemote ? PAYMENTS.filter((p) => p.id === "cod" || p.id === "wallet") : PAYMENTS;
   const pay = PAYMENTS.find((p) => p.id === payment)!;
 
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView contentContainerStyle={{ paddingBottom: 110 }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 150 }}>
         {/* Địa chỉ */}
         <Pressable
           style={styles.address}
@@ -458,6 +504,11 @@ export default function CheckoutScreen() {
         </Text>
       </ScrollView>
 
+      {error ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 8 }]}>
         <View style={{ flex: 1, alignItems: "flex-end", marginRight: 12 }}>
           <Text style={styles.lineLabel}>Tổng thanh toán</Text>
@@ -541,7 +592,7 @@ export default function CheckoutScreen() {
               <>
                 <Text style={styles.sheetTitle}>Phương thức thanh toán</Text>
                 <ScrollView style={{ flexShrink: 1 }}>
-                {PAYMENTS.map((p) => (
+                {payments.map((p) => (
                   <Pressable
                     key={p.id}
                     style={styles.option}
@@ -756,6 +807,18 @@ const styles = themed(() =>
     fontSize: 12,
     color: colors.ink3,
     padding: 14,
+  },
+  error: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 92,
+    padding: 10,
+    backgroundColor: colors.fillRed,
+    color: colors.white,
+    fontFamily: fonts.medium,
+    fontSize: 13,
+    textAlign: "center",
   },
   bottom: {
     position: "absolute",

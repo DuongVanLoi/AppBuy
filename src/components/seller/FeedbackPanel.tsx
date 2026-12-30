@@ -87,7 +87,7 @@ export function FeedbackPanel({ products }: { products: Product[] }) {
 
       {reviews.length ? <Text style={styles.section}>Đánh giá của khách</Text> : null}
       {reviews.map(({ product, r }) => (
-        <View key={`${product.id}-${r.at}`} style={styles.card}>
+        <View key={r.id ?? `${product.id}-${r.at}`} style={styles.card}>
           <ProductHead product={product} />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
             <Text style={styles.name}>{r.user}</Text>
@@ -108,7 +108,7 @@ export function FeedbackPanel({ products }: { products: Product[] }) {
               <Text style={styles.text}>{r.sellerReply}</Text>
             </View>
           ) : r.at ? (
-            <ReplyBox placeholder="Cảm ơn khách, giải đáp thắc mắc…" onSend={(reply) => dispatch({ type: 'review/reply', productId: product.id, at: r.at!, reply })} />
+            <ReplyBox placeholder="Cảm ơn khách, giải đáp thắc mắc…" onSend={(reply) => dispatch({ type: 'review/reply', productId: product.id, at: r.at!, reply, id: r.id })} />
           ) : null}
         </View>
       ))}

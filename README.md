@@ -28,7 +28,7 @@ npx expo start
 | Đơn mua | Các tab Chờ xác nhận → Đã giao, Trả hàng, Đã hủy; **hủy đơn có chọn lý do** (người mua hoặc người bán); **theo dõi vận chuyển** (hãng, mã vận đơn, hành trình); mua lại; đánh giá sao kèm ảnh, **chấm điểm shop**; trả hàng/hoàn tiền trong 7 ngày; **tiền hoàn tự về ví** |
 | Tài khoản | Đăng nhập OTP, sửa hồ sơ, Ví VHFresh Pay, **sổ địa chỉ chọn theo 34 tỉnh/thành mới**, kho voucher, VHFresh Xu + điểm danh 7 ngày + **vòng quay may mắn**, **giao diện sáng / tối / theo máy**, **mời bạn bè nhận Xu**, **gói mua định kỳ**, **theo dõi giá**, đã thích, đã xem gần đây, shop đang theo dõi + bảng tin, thông báo, hotline |
 | Kênh người bán | Đăng ký mở shop (**chờ sàn duyệt**) hoặc thử shop mẫu; xác nhận / giao / hủy đơn có lý do; **in phiếu giao hàng**; duyệt hoặc từ chối trả hàng; thêm / sửa / ẩn sản phẩm (ảnh, video, phân loại, giá, kho; **sản phẩm mới chờ duyệt**); tạo voucher, combo mua nhiều, **đăng ký Flash Sale**; **trang trí shop**; trả lời tin nhắn, hỏi đáp, đánh giá; thống kê 7 ngày có biểu đồ, **xuất báo cáo CSV** |
-| Quản trị sàn (demo) | Tổng quan GMV, phí sàn ước tính, shop bán chạy; duyệt shop mới và sản phẩm mới; xử lý báo cáo vi phạm (bỏ qua, gỡ sản phẩm, khóa shop). Khi có backend sẽ giới hạn cho tài khoản quản trị |
+| Quản trị sàn (demo) | Tổng quan GMV, phí sàn ước tính, shop bán chạy; duyệt shop mới và sản phẩm mới; xử lý báo cáo vi phạm (bỏ qua, gỡ sản phẩm, khóa shop). Khi nối máy chủ, chỉ tài khoản quản trị vào được |
 
 ## Cấu trúc thư mục
 
@@ -39,21 +39,22 @@ mobile/
     (tabs)/            Trang chủ, Mall, Danh mục, Thông báo, Tôi
   src/components/      thẻ sản phẩm, nút bấm, bảng chọn phân loại…
   src/data/catalog.ts  dữ liệu mẫu: sản phẩm, shop, voucher
-  src/store/           trạng thái app (giỏ hàng, đơn hàng…), lưu trên máy
+  src/store/           trạng thái app (giỏ hàng, đơn hàng…)
+  src/backend/         kết nối Supabase
+  supabase/            bảng, hàm máy chủ, dữ liệu ban đầu và kiểm thử
   src/theme.ts         bảng màu và font lấy từ vhfresh.com.vn
 ```
 
-## Lưu ý: đây là bản demo chạy trên máy
+## Hai chế độ chạy
 
-- **Dữ liệu là dữ liệu mẫu.** Tên, ảnh và giá sản phẩm lấy từ web VHFresh. Lượt bán, đánh giá, 2 shop đối tác "(demo)" và voucher đều là dữ liệu giả để chạy thử giao diện.
-- **Chưa có máy chủ.** Giỏ hàng, đơn hàng, địa chỉ chỉ lưu trên điện thoại đang dùng. Người bán và người mua chưa thấy dữ liệu của nhau trên các máy khác.
-- **Thanh toán online chưa nối cổng thật.** Chọn VNPay / MoMo / ZaloPay thì bản demo coi như đã thanh toán xong.
+- **Dữ liệu mẫu (mặc định):** không cần cài gì. Tên, ảnh, giá lấy từ web VHFresh; lượt bán, đánh giá, 2 shop "(demo)" là giả. Mọi thứ lưu trên máy đang dùng, thanh toán online coi như đã trả xong.
+- **Máy chủ Supabase:** khai báo hai biến trong `.env.local`. Nhiều người dùng chung dữ liệu thật, đơn và tin nhắn đồng bộ giữa người mua, người bán, quản trị. Xem **[HUONG-DAN-BACKEND.md](HUONG-DAN-BACKEND.md)**.
 
 ## Các bước tiếp theo để kinh doanh thật
 
-1. **Backend (Supabase):** bảng `products`, `shops`, `orders`, `vouchers`, `reviews`, `addresses`; đăng nhập OTP qua SMS; lưu ảnh sản phẩm; chat realtime. Thay `src/data/catalog.ts` và các action trong `src/store/AppStore.tsx` bằng lời gọi API.
-2. **Kênh người bán đầy đủ:** đăng ký shop, thêm / sửa sản phẩm, quản lý tồn kho, rút tiền.
-3. **Cổng thanh toán:** đăng ký tài khoản merchant VNPay / MoMo / ZaloPay, xử lý thanh toán phía server.
-4. **Vận chuyển:** nối API GHN / GHTK / Viettel Post để tính phí và theo dõi đơn.
-5. **Thông báo đẩy:** dùng `expo-notifications`.
+1. **Tạo dự án Supabase** và nhà cung cấp SMS theo hướng dẫn trên.
+2. **Cổng thanh toán:** đăng ký tài khoản merchant VNPay / MoMo / ZaloPay, xử lý thanh toán phía máy chủ.
+3. **Vận chuyển:** nối API GHN / GHTK / Viettel Post để tính phí và theo dõi đơn.
+4. **Thông báo đẩy:** dùng `expo-notifications`.
+5. **Rút tiền, đối soát cho người bán.**
 6. **Phát hành:** dùng `npx eas-cli@latest build` để build Android / iOS trên đám mây (không cần máy Mac), rồi `eas submit` lên CH Play (25 USD một lần) và App Store (99 USD mỗi năm).

@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { minOriginal, minPrice } from '../data/catalog';
 import type { Product } from '../data/types';
 import { colors, fonts, radius, shadow, themed } from '../theme';
-import { compact, discountPercent } from '../utils/format';
+import { compact, discountPercent, ratingText } from '../utils/format';
 import { Price, Tag } from './ui';
 
 export function ProductCard({ product, width }: { product: Product; width: number }) {
@@ -49,7 +49,7 @@ export function ProductCard({ product, width }: { product: Product; width: numbe
           <Text style={styles.sold}>Đã bán {compact(product.sold)}</Text>
         </View>
         <Text style={styles.loc} numberOfLines={1}>
-          ★ {product.rating.toFixed(1)} · {product.location}
+          ★ {ratingText(product.rating)} · {product.location}
         </Text>
       </View>
     </Pressable>

@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { isRemote } from '../backend/client';
 import { Countdown, Empty, Price } from '../components/ui';
 import { listPrice, platformFlashPicks } from '../data/catalog';
 import type { FlashEntry, Product } from '../data/types';
@@ -27,7 +28,7 @@ export default function FlashSaleScreen() {
         .filter((p) => p.flashSale)
         .map((p) => ({ product: p, price: p.flashSale!.price, total: p.flashSale!.total, sold: p.flashSale!.total - p.flashSale!.stockLeft }));
     }
-    const entries: FlashEntry[] = [...platformFlashPicks(slot.key), ...state.flashEntries.filter((e) => e.slot === slot.key)];
+    const entries: FlashEntry[] = [...(isRemote ? [] : platformFlashPicks(slot.key)), ...state.flashEntries.filter((e) => e.slot === slot.key)];
     const seen = new Set<string>();
     return entries.flatMap((e) => {
       const p = visible.get(e.productId);

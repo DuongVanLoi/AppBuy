@@ -2,9 +2,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { Badge } from '../components/ui';
+import { isRemote } from '../backend/client';
+import { Badge, Button, Empty } from '../components/ui';
 import { minPrice } from '../data/catalog';
 import { useStore } from '../store/AppStore';
 import { colors, fonts, themed } from '../theme';
@@ -17,11 +18,15 @@ export default function AdminScreen() {
   const { state, dispatch, catalog } = useStore();
   const [tab, setTab] = useState<Tab>('overview');
 
+  // Máy chủ cũng tự kiểm tra quyền ở từng thao tác; chỗ này chỉ để không hiện trang trống
+  if (isRemote && !state.user?.isAdmin) return <Empty icon="lock-closed-outline" title="Chỉ quản trị viên mới vào được trang này" />;
+  const orders = isRemote ? state.adminOrders : state.orders;
+
   const pendingShops = state.customShops.filter((s) => s.status === 'pending');
   const pendingProducts = catalog.all.filter((p) => p.review === 'pending');
   const openReports = state.reports.filter((r) => !r.status || r.status === 'open');
 
-  const delivered = state.orders.filter((o) => o.status === 'delivered');
+  const delivered = orders.filter((o) => o.status === 'delivered');
   const gmv = delivered.reduce((s, o) => s + o.total, 0);
   const byShop = new Map<string, number>();
   for (const o of delivered) byShop.set(o.shopId, (byShop.get(o.shopId) ?? 0) + o.total);
@@ -37,10 +42,12 @@ export default function AdminScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      {isRemote ? null : (
       <View style={styles.demo}>
         <Ionicons name="information-circle-outline" size={15} color={colors.honey} />
         <Text style={styles.demoText}>Bản demo: ai cũng mở được. Khi có backend, chỉ tài khoản quản trị mới vào được trang này.</Text>
       </View>
+      )}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabs} contentContainerStyle={{ paddingHorizontal: 6 }}>
         {TABS.map(([k, label, n]) => (
           <Pressable key={k} style={[styles.tab, tab === k && styles.tabOn]} onPress={() => setTab(k)}>
@@ -58,7 +65,7 @@ export default function AdminScreen() {
             <View style={styles.tiles}>
               <Tile label="GMV (đơn đã giao)" value={vnd(gmv)} />
               <Tile label="Phí sàn ước tính (5%)" value={vnd(Math.round(gmv * COMMISSION))} />
-              <Tile label="Tổng đơn" value={String(state.orders.length)} />
+              <Tile label="Tổng đơn" value={String(orders.length)} />
               <Tile label="Shop đang hoạt động" value={String(catalog.shops.length)} />
               <Tile label="Sản phẩm đang bán" value={String(catalog.products.length)} />
               <Tile label="Việc cần xử lý" value={String(pendingShops.length + pendingProducts.length + openReports.length)} warn />
@@ -76,6 +83,7 @@ export default function AdminScreen() {
                 </View>
               ))}
             </View>
+            {isRemote ? <WalletAdjust /> : null}
             <View style={styles.block}>
               <Text style={styles.title}>Tất cả shop</Text>
               {allShops.map((s) => {
@@ -238,6 +246,40 @@ function ActionBtn({ text, onPress, primary, danger }: { text: string; onPress: 
   );
 }
 
+/** Cộng/trừ số dư ví của khách, dùng khi đã nhận hoặc đã chuyển tiền thật bên ngoài app. */
+function WalletAdjust() {
+  const { callServer } = useStore();
+  const [phone, setPhone] = useState('');
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const value = /^-?\d+$/.test(amount.trim()) ? Number(amount) : 0;
+  const save = () => {
+    setBusy(true);
+    setMessage('');
+    callServer('admin_adjust_wallet', { p_phone: phone.trim(), p_amount: value, p_reason: reason.trim() })
+      .then(() => {
+        setMessage(`Đã ${value > 0 ? 'cộng' : 'trừ'} ${vnd(Math.abs(value))} cho ${phone.trim()}.`);
+        setAmount('');
+        setReason('');
+      })
+      .catch((e: Error) => setMessage(e.message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <View style={styles.block}>
+      <Text style={styles.title}>Điều chỉnh ví khách hàng</Text>
+      <Text style={styles.muted}>Chỉ cộng sau khi đã nhận được tiền thật. Nhập số âm để trừ khi khách rút tiền.</Text>
+      <TextInput value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="Số điện thoại khách" placeholderTextColor={colors.ink3} style={styles.input} />
+      <TextInput value={amount} onChangeText={setAmount} placeholder="Số tiền, VD 200000 hoặc -200000" placeholderTextColor={colors.ink3} style={styles.input} />
+      <TextInput value={reason} onChangeText={setReason} placeholder="Lý do (khách sẽ thấy)" placeholderTextColor={colors.ink3} style={styles.input} />
+      {message ? <Text style={styles.body}>{message}</Text> : null}
+      <Button title="Lưu điều chỉnh" onPress={save} loading={busy} disabled={!phone.trim() || !value || !reason.trim()} />
+    </View>
+  );
+}
+
 function Nothing({ text }: { text: string }) {
   return (
     <View style={{ alignItems: 'center', padding: 40, gap: 8 }}>
@@ -260,6 +302,7 @@ const styles = themed(() =>
   tileValue: { fontFamily: fonts.bold, fontSize: 17, color: colors.ink },
   block: { backgroundColor: colors.surface, padding: 12, marginTop: 10, gap: 8 },
   title: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink, flexShrink: 1 },
+  input: { borderWidth: 1, borderColor: colors.line, borderRadius: 8, paddingHorizontal: 12, height: 42, fontFamily: fonts.regular, color: colors.ink },
   body: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2, lineHeight: 19 },
   muted: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },

@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Empty } from '../../components/ui';
+import { isRemote } from '../../backend/client';
 import { useStore } from '../../store/AppStore';
 import { colors, fonts, themed } from '../../theme';
 import { formatDate } from '../../utils/format';
@@ -12,10 +13,10 @@ import { trackingEvents } from '../../utils/tracking';
 
 export default function TrackingScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
-  const { state, catalog } = useStore();
+  const { findOrder, catalog } = useStore();
   const [now] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
-  const order = state.orders.find((o) => o.id === orderId);
+  const order = findOrder(orderId);
   if (!order) return <Empty icon="alert-circle-outline" title="Không tìm thấy đơn hàng" />;
   const events = trackingEvents(order, catalog.getShop(order.shopId)?.location ?? '', now);
 
@@ -56,7 +57,13 @@ export default function TrackingScreen() {
           </View>
         ))}
       </View>
-      <Text style={styles.note}>Bản demo: hành trình được giả lập theo thời gian. Khi nối API GHN/GHTK sẽ hiển thị hành trình thật.</Text>
+      <Text style={styles.note}>
+        {isRemote
+          ? order.tracking
+            ? 'Dùng mã vận đơn ở trên để tra hành trình chi tiết trên trang của hãng vận chuyển.'
+            : 'Hành trình được cập nhật khi người bán xử lý đơn.'
+          : 'Bản demo: hành trình được giả lập theo thời gian. Khi nối API GHN/GHTK sẽ hiển thị hành trình thật.'}
+      </Text>
     </ScrollView>
   );
 }

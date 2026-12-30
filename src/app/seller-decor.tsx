@@ -17,8 +17,7 @@ const MAX_FEATURED = 6;
 
 /** Người bán trang trí trang shop: ảnh bìa, banner, nhóm sản phẩm nổi bật. */
 export default function SellerDecorScreen() {
-  const { state, dispatch, catalog } = useStore();
-  const shop = state.sellerShopId ? catalog.getShop(state.sellerShopId) : undefined;
+  const { dispatch, sellerShop: shop, catalog } = useStore();
   const [cover, setCover] = useState(shop?.cover);
   const [banners, setBanners] = useState(shop?.banners ?? []);
   const [featured, setFeatured] = useState(shop?.featured ?? []);
