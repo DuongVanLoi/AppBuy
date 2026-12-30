@@ -5,13 +5,14 @@ import React, { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Badge, Empty, Tag } from '../components/ui';
-import { getShop, shops } from '../data/catalog';
-import { unreadIn, useStore } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+
+import { unreadIn, useCatalog, useStore } from '../store/AppStore';
+import { colors, fonts, themed } from '../theme';
 import { previewText, timeLabel } from '../utils/chat';
 
 export default function ChatsScreen() {
   const { state } = useStore();
+  const { getShop, shops } = useCatalog();
   const [q, setQ] = useState('');
 
   const rows = useMemo(
@@ -21,7 +22,7 @@ export default function ChatsScreen() {
         .map(([shopId, msgs]) => ({ shopId, last: msgs[msgs.length - 1], unread: unreadIn(state, shopId, 'buyer') }))
         .filter((r) => !q || getShop(r.shopId)?.name.toLowerCase().includes(q.toLowerCase()))
         .sort((a, b) => b.last.at - a.last.at),
-    [state, q],
+    [state, q, getShop],
   );
 
   const noChat = shops.filter((s) => !state.chats[s.id]?.length);
@@ -78,10 +79,11 @@ export default function ChatsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  searchWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, margin: 12, paddingHorizontal: 12, height: 40, borderRadius: 20, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line },
+const styles = themed(() =>
+  StyleSheet.create({
+  searchWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, margin: 12, paddingHorizontal: 12, height: 40, borderRadius: 20, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
   search: { flex: 1, fontFamily: fonts.regular, fontSize: 14, color: colors.ink, paddingVertical: 0 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: colors.white, borderBottomWidth: 1, borderColor: colors.line },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.line },
   avatar: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white },
   line: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   name: { flexShrink: 1, fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
@@ -89,4 +91,5 @@ const styles = StyleSheet.create({
   preview: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink3, marginTop: 3 },
   suggestTitle: { fontFamily: fonts.semibold, fontSize: 13, color: colors.ink3, marginBottom: 6 },
   suggest: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 },
-});
+}),
+);

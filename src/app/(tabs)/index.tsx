@@ -7,10 +7,11 @@ import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions,
 import { SearchHeader } from '../../components/HomeHeader';
 import { ProductCard } from '../../components/ProductCard';
 import { Countdown, flashSaleEnd, Price } from '../../components/ui';
-import { banners, categories, shops, vouchers } from '../../data/catalog';
+import { banners, categories } from '../../data/catalog';
 import { useCatalog, useStore } from '../../store/AppStore';
-import { colors, fonts, radius, shadow } from '../../theme';
+import { colors, fonts, radius, shadow, themed } from '../../theme';
 import { vnd } from '../../utils/format';
+import { recommend } from '../../utils/recommend';
 
 const GAP = 8;
 const PAD = 10;
@@ -20,13 +21,16 @@ export default function HomeScreen() {
   const cardW = (width - PAD * 2 - GAP) / 2;
   const [feedTab, setFeedTab] = useState<'suggest' | 'best' | 'new'>('suggest');
   const { products } = useCatalog();
+  const { state } = useStore();
+  const { recentlyViewed, favorites, followedShops } = state;
+  const personal = recentlyViewed.length > 0 || favorites.length > 0;
 
   const feed = useMemo(() => {
     const list = [...products];
     if (feedTab === 'best') return list.sort((a, b) => b.sold - a.sold);
-    if (feedTab === 'new') return list.sort((a, b) => Number(!!b.tags?.includes('new')) - Number(!!a.tags?.includes('new')));
-    return list;
-  }, [feedTab, products]);
+    if (feedTab === 'new') return list.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || Number(!!b.tags?.includes('new')) - Number(!!a.tags?.includes('new')));
+    return recommend(list, { viewed: recentlyViewed, favorites, followed: followedShops });
+  }, [feedTab, products, recentlyViewed, favorites, followedShops]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -49,7 +53,7 @@ export default function HomeScreen() {
             <View style={styles.feedTabs}>
               {(
                 [
-                  ['suggest', 'Gợi ý hôm nay'],
+                  ['suggest', personal ? 'Dành cho bạn' : 'Gợi ý hôm nay'],
                   ['best', 'Bán chạy'],
                   ['new', 'Hàng mới'],
                 ] as const
@@ -83,7 +87,7 @@ function BannerCarousel({ width }: { width: number }) {
   }, [w]);
 
   return (
-    <View style={{ backgroundColor: colors.green700, paddingBottom: 12 }}>
+    <View style={{ backgroundColor: colors.fill700, paddingBottom: 12 }}>
       <View style={{ marginHorizontal: 10, borderRadius: radius.md, overflow: 'hidden' }}>
         <ScrollView
           ref={ref}
@@ -118,11 +122,12 @@ function BannerCarousel({ width }: { width: number }) {
 
 function QuickActions() {
   const items = [
-    { icon: 'flash' as const, label: 'Flash Sale', color: colors.honey, onPress: () => router.push('/search?sort=flash') },
+    { icon: 'flash' as const, label: 'Flash Sale', color: colors.honey, onPress: () => router.push('/flash-sale') },
     { icon: 'ticket' as const, label: 'Mã giảm giá', color: colors.green700, onPress: () => router.push('/vouchers') },
     { icon: 'car' as const, label: 'Freeship', color: colors.green600, onPress: () => router.push('/search?tag=freeship') },
     { icon: 'storefront' as const, label: 'VHFresh Mall', color: colors.green800, onPress: () => router.push('/mall') },
     { icon: 'logo-bitcoin' as const, label: 'Nhận Xu', color: colors.honey, onPress: () => router.push('/coins') },
+    { icon: 'gift' as const, label: 'Vòng quay', color: colors.green700, onPress: () => router.push('/lucky-wheel') },
   ];
   return (
     <View style={styles.quick}>
@@ -162,6 +167,7 @@ function CategoryStrip() {
 
 function VoucherStrip() {
   const { state, dispatch } = useStore();
+  const { vouchers } = useCatalog();
   const platform = vouchers.filter((v) => !v.shopId);
   return (
     <View style={styles.block}>
@@ -213,7 +219,7 @@ function FlashSale() {
           </Text>
           <Countdown endsAt={end} />
         </View>
-        <Pressable onPress={() => router.push('/search?sort=flash')}>
+        <Pressable onPress={() => router.push('/flash-sale')}>
           <Text style={styles.more}>Xem tất cả ›</Text>
         </Pressable>
       </View>
@@ -240,6 +246,7 @@ function FlashSale() {
 }
 
 function MallShops() {
+  const { shops } = useCatalog();
   return (
     <View style={styles.block}>
       <View style={styles.blockHead}>
@@ -265,22 +272,23 @@ function MallShops() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   banner: { height: 150, flexDirection: 'row', alignItems: 'center', padding: 14 },
-  bannerTitle: { fontFamily: fonts.serif, fontSize: 18, color: colors.green900 },
-  bannerAccent: { fontFamily: fonts.serifItalic, fontSize: 20, color: colors.green600 },
-  bannerSub: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink2, marginTop: 4 },
-  bannerBtn: { marginTop: 10, alignSelf: 'flex-start', backgroundColor: colors.green700, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
+  bannerTitle: { fontFamily: fonts.serif, fontSize: 18, color: colors.fill900 }, // nền banner luôn sáng nên chữ luôn đậm
+  bannerAccent: { fontFamily: fonts.serifItalic, fontSize: 20, color: colors.fill600 },
+  bannerSub: { fontFamily: fonts.regular, fontSize: 12, color: '#4b574b', marginTop: 4 },
+  bannerBtn: { marginTop: 10, alignSelf: 'flex-start', backgroundColor: colors.fill700, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
   bannerBtnText: { color: colors.white, fontFamily: fonts.semibold, fontSize: 12 },
   bannerImg: { width: 118, height: 118, borderRadius: 12 },
   dots: { position: 'absolute', bottom: 8, alignSelf: 'center', flexDirection: 'row', gap: 5 },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(37,106,52,0.25)' },
-  dotActive: { width: 16, backgroundColor: colors.green700 },
-  quick: { flexDirection: 'row', backgroundColor: colors.white, paddingVertical: 12, paddingHorizontal: 4 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.green100 },
+  dotActive: { width: 16, backgroundColor: colors.fill700 },
+  quick: { flexDirection: 'row', backgroundColor: colors.surface, paddingVertical: 12, paddingHorizontal: 4 },
   quickItem: { flex: 1, alignItems: 'center', gap: 6 },
   quickIcon: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   quickText: { fontFamily: fonts.regular, fontSize: 11, color: colors.ink, textAlign: 'center' },
-  block: { backgroundColor: colors.white, marginTop: 8, paddingVertical: 12 },
+  block: { backgroundColor: colors.surface, marginTop: 8, paddingVertical: 12 },
   blockHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12, marginBottom: 10 },
   blockTitle: { fontFamily: fonts.bold, fontSize: 14, color: colors.green800, paddingHorizontal: 12, marginBottom: 0 },
   more: { fontFamily: fonts.medium, fontSize: 12, color: colors.ink3 },
@@ -288,21 +296,22 @@ const styles = StyleSheet.create({
   catIcon: { width: 54, height: 54, borderRadius: 27, backgroundColor: colors.green50, alignItems: 'center', justifyContent: 'center' },
   catText: { fontFamily: fonts.regular, fontSize: 11, color: colors.ink, textAlign: 'center' },
   voucher: { width: 230, flexDirection: 'row', borderWidth: 1, borderColor: colors.honey, borderRadius: 8, overflow: 'hidden', backgroundColor: colors.honey50 },
-  voucherLeft: { width: 50, backgroundColor: colors.honey, alignItems: 'center', justifyContent: 'center' },
+  voucherLeft: { width: 50, backgroundColor: colors.fillHoney, alignItems: 'center', justifyContent: 'center' },
   voucherTitle: { fontFamily: fonts.semibold, fontSize: 13, color: colors.ink },
   voucherSub: { fontFamily: fonts.regular, fontSize: 11, color: colors.ink3, marginTop: 2 },
-  voucherBtn: { alignSelf: 'flex-end', backgroundColor: colors.honey, borderRadius: 4, paddingHorizontal: 12, paddingVertical: 3, marginTop: 4 },
+  voucherBtn: { alignSelf: 'flex-end', backgroundColor: colors.fillHoney, borderRadius: 4, paddingHorizontal: 12, paddingVertical: 3, marginTop: 4 },
   voucherBtnText: { color: colors.white, fontFamily: fonts.semibold, fontSize: 12 },
   flashTitle: { fontFamily: fonts.bold, fontSize: 16, color: colors.honey, paddingLeft: 12, fontStyle: 'italic' },
   progress: { height: 16, borderRadius: 8, backgroundColor: colors.honey50, marginTop: 6, overflow: 'hidden', justifyContent: 'center' },
-  progressFill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: colors.honey },
+  progressFill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: colors.fillHoney },
   progressText: { textAlign: 'center', fontSize: 9, color: colors.white, fontFamily: fonts.bold, textShadowColor: 'rgba(0,0,0,0.25)', textShadowRadius: 2 },
   shopCard: { width: 120, alignItems: 'center', padding: 10, borderRadius: radius.sm, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.line },
   shopLogo: { width: 52, height: 52, borderRadius: 26, backgroundColor: colors.white, ...shadow },
   shopName: { fontFamily: fonts.semibold, fontSize: 12, color: colors.ink, marginTop: 8 },
   shopMeta: { fontFamily: fonts.regular, fontSize: 11, color: colors.ink3, marginTop: 2 },
-  feedTabs: { flexDirection: 'row', backgroundColor: colors.white, marginTop: 8, marginBottom: 8, borderBottomWidth: 1, borderColor: colors.line },
+  feedTabs: { flexDirection: 'row', backgroundColor: colors.surface, marginTop: 8, marginBottom: 8, borderBottomWidth: 1, borderColor: colors.line },
   feedTab: { flex: 1, alignItems: 'center', paddingVertical: 12, borderBottomWidth: 2, borderColor: 'transparent' },
   feedTabActive: { borderColor: colors.green700 },
   feedTabText: { fontFamily: fonts.medium, fontSize: 14, color: colors.ink2 },
-});
+}),
+);

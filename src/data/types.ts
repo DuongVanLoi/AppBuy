@@ -27,6 +27,10 @@ export type Product = {
   reviews: Review[];
   location: string;
   hidden?: boolean; // người bán ẩn sản phẩm
+  video?: string; // video giới thiệu sản phẩm
+  /** Sản phẩm người bán thêm mới phải được sàn duyệt; sản phẩm có sẵn coi như đã duyệt. */
+  review?: 'pending' | 'approved' | 'rejected';
+  banned?: boolean; // bị sàn gỡ do vi phạm
   createdAt?: number; // sản phẩm do người bán thêm
 };
 
@@ -41,7 +45,57 @@ export type Shop = {
   location: string;
   joinedYears: number;
   description: string;
+  ownerId?: string; // shop do người dùng tự đăng ký
+  createdAt?: number;
+  /** Trạng thái duyệt của shop mới; shop có sẵn coi như đang hoạt động. */
+  status?: 'pending' | 'active' | 'rejected' | 'suspended';
+  /** Trang trí trang shop */
+  cover?: string;
+  banners?: string[];
+  featured?: string[]; // id sản phẩm nổi bật
+  featuredTitle?: string;
 };
+
+/** Đánh giá shop sau khi nhận hàng: 3 tiêu chí, 1–5 sao. */
+export type ShopRating = { orderId: string; user: string; shipping: number; packing: number; service: number; at: number };
+
+/** Thông tin xuất hóa đơn VAT (hóa đơn điện tử). */
+export type Invoice = { company: string; taxCode: string; address: string; email: string };
+
+/** Sản phẩm người bán đăng ký vào một khung giờ Flash Sale. */
+export type FlashEntry = { id: string; productId: string; slot: string; price: number; total: number; sold: number };
+
+/** Đơn mua định kỳ: tự tạo đơn mới sau mỗi `everyDays` ngày. */
+export type Subscription = {
+  id: string;
+  productId: string;
+  variantId: string;
+  qty: number;
+  everyDays: 7 | 14 | 30;
+  nextAt: number;
+  active: boolean;
+  createdAt: number;
+  orders: string[];
+};
+
+export type PriceWatch = { productId: string; price: number; inStock: boolean; at: number };
+
+/** Combo "Mua nhiều giảm giá" của shop, áp dụng cho mọi sản phẩm của shop. */
+export type Deal = { id: string; shopId: string; minQty: number; percent: number };
+
+export type Question = { id: string; user: string; text: string; at: number; answer?: string; answerAt?: number };
+
+export type Report = {
+  id: string;
+  target: 'product' | 'shop';
+  targetId: string;
+  reason: string;
+  note?: string;
+  at: number;
+  status?: 'open' | 'dismissed' | 'actioned';
+};
+
+export type WalletEntry = { id: string; amount: number; reason: string; at: number; orderId?: string };
 
 export type Category = { id: string; name: string; icon: string };
 
@@ -55,6 +109,7 @@ export type Voucher = {
   minOrder: number;
   shopId?: string; // không có = voucher toàn sàn
   expiresInDays: number;
+  createdAt?: number; // voucher do người bán tạo
 };
 
 export type CartItem = {
@@ -113,10 +168,17 @@ export type Order = {
   timeline: { status: OrderStatus; at: number }[];
   reviewed?: boolean;
   coinsUsed?: number;
+  dealDiscount?: number; // giảm từ combo mua nhiều
   returnRequest?: ReturnRequest;
+  cancel?: { by: 'buyer' | 'seller'; reason: string };
+  tracking?: { carrier: string; code: string };
+  refundedToWallet?: number;
+  subscriptionId?: string; // đơn tạo tự động từ mua định kỳ
+  invoice?: Invoice; // yêu cầu xuất hóa đơn VAT
+  shopRated?: boolean;
 };
 
-export type PaymentMethod = 'cod' | 'vnpay' | 'momo' | 'zalopay' | 'bank';
+export type PaymentMethod = 'cod' | 'wallet' | 'vnpay' | 'momo' | 'zalopay' | 'bank';
 
 export type Notification = {
   id: string;
@@ -141,4 +203,12 @@ export type ChatMessage = {
 
 export type CoinEntry = { id: string; amount: number; reason: string; at: number };
 
-export type User = { id: string; name: string; phone: string; email?: string };
+export type User = {
+  id: string;
+  name: string;
+  phone: string;
+  email?: string;
+  avatar?: string;
+  gender?: 'male' | 'female' | 'other';
+  birthday?: string; // DD/MM/YYYY
+};

@@ -6,14 +6,15 @@ import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from '
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, Checkbox, Empty, Price, QtyStepper, Tag } from '../components/ui';
-import { getShop, listPrice, unitPrice, vouchers } from '../data/catalog';
-import { useCartLines, useStore } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+import { listPrice, unitPrice } from '../data/catalog';
+import { useCartLines, useCatalog, useStore } from '../store/AppStore';
+import { colors, fonts, themed } from '../theme';
 import { vnd } from '../utils/format';
 
 export default function CartScreen() {
   const insets = useSafeAreaInsets();
   const { state, dispatch } = useStore();
+  const { getShop, vouchers, deals } = useCatalog();
   const { lines, byShop } = useCartLines();
   const [editing, setEditing] = useState(false);
 
@@ -65,6 +66,10 @@ export default function CartScreen() {
             const shop = getShop(shopId)!;
             const shopAll = items.every((l) => l.selected);
             const shopVoucher = vouchers.find((v) => v.shopId === shopId);
+            const shopDeals = deals.filter((d) => d.shopId === shopId).sort((a, b) => a.minQty - b.minQty);
+            const qty = items.filter((l) => l.selected).reduce((s, l) => s + l.qty, 0);
+            const reached = shopDeals.filter((d) => qty >= d.minQty).pop();
+            const nextDeal = shopDeals.find((d) => qty < d.minQty);
             return (
               <View key={shopId} style={styles.shop}>
                 <View style={styles.shopHead}>
@@ -111,6 +116,15 @@ export default function CartScreen() {
                     </View>
                   );
                 })}
+                {shopDeals.length ? (
+                  <View style={styles.shopVoucher}>
+                    <Ionicons name="layers-outline" size={16} color={colors.honey} />
+                    <Text style={styles.shopVoucherText}>
+                      {reached ? `Đã áp dụng combo giảm ${reached.percent}%. ` : ''}
+                      {nextDeal ? `Mua thêm ${nextDeal.minQty - qty} sản phẩm để được giảm ${nextDeal.percent}%` : ''}
+                    </Text>
+                  </View>
+                ) : null}
                 {shopVoucher ? (
                   <Pressable style={styles.shopVoucher} onPress={() => router.push('/vouchers')}>
                     <Ionicons name="pricetag-outline" size={16} color={colors.honey} />
@@ -151,8 +165,9 @@ export default function CartScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  shop: { backgroundColor: colors.white, marginTop: 10 },
+const styles = themed(() =>
+  StyleSheet.create({
+  shop: { backgroundColor: colors.surface, marginTop: 10 },
   shopHead: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderBottomWidth: 1, borderColor: colors.line },
   shopName: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink, flexShrink: 1 },
   item: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 12 },
@@ -167,7 +182,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: colors.white,
+    backgroundColor: colors.surface,
     borderTopWidth: 1,
     borderColor: colors.line,
     flexDirection: 'row',
@@ -180,4 +195,5 @@ const styles = StyleSheet.create({
   totalLabel: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink },
   total: { fontFamily: fonts.bold, fontSize: 16, color: colors.honey },
   saved: { fontFamily: fonts.regular, fontSize: 11, color: colors.green700 },
-});
+}),
+);

@@ -1,21 +1,20 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Button, Empty } from '../../components/ui';
+import type { ShopRating } from '../../data/types';
 import { useStore } from '../../store/AppStore';
-import { colors, fonts } from '../../theme';
+import { colors, fonts, themed } from '../../theme';
+import { maskName } from '../../utils/format';
 import { pickImage } from '../../utils/media';
+import { goBack } from '../../utils/nav';
 
 const LABELS = ['', 'Tệ', 'Không hài lòng', 'Bình thường', 'Hài lòng', 'Tuyệt vời'];
 
-/** Che tên người đánh giá giống Shopee: "Nguyễn An" → "n***n". */
-const maskName = (name: string) => {
-  const n = name.trim().toLowerCase().replace(/\s+/g, '');
-  return n.length <= 2 ? `${n[0] ?? '*'}***` : `${n[0]}***${n[n.length - 1]}`;
-};
+const makeRating = (r: Omit<ShopRating, 'at'>): ShopRating => ({ ...r, at: Date.now() });
 
 export default function ReviewScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
@@ -24,6 +23,7 @@ export default function ReviewScreen() {
   const [ratings, setRatings] = useState<Record<string, number>>({});
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [photos, setPhotos] = useState<Record<string, string[]>>({});
+  const [shopStars, setShopStars] = useState({ shipping: 5, packing: 5, service: 5 });
   if (!order) return <Empty icon="alert-circle-outline" title="Không tìm thấy đơn hàng" />;
 
   const submit = () => {
@@ -44,8 +44,10 @@ export default function ReviewScreen() {
         },
       });
     });
+    if (!order.shopRated)
+      dispatch({ type: 'shop/rate', shopId: order.shopId, rating: makeRating({ orderId: order.id, user, ...shopStars }) });
     dispatch({ type: 'orders/reviewed', id: order.id });
-    router.back();
+    goBack('/orders');
   };
 
   return (
@@ -102,20 +104,47 @@ export default function ReviewScreen() {
           </View>
         );
       })}
+      {!order.shopRated ? (
+        <View style={styles.block}>
+          <Text style={styles.name}>Đánh giá shop</Text>
+          {(
+            [
+              ['shipping', 'Tốc độ giao hàng'],
+              ['packing', 'Đóng gói sản phẩm'],
+              ['service', 'Thái độ phục vụ'],
+            ] as const
+          ).map(([k, label]) => (
+            <View key={k} style={styles.shopRow}>
+              <Text style={styles.shopLabel}>{label}</Text>
+              <View style={{ flexDirection: 'row', gap: 4 }}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <Pressable key={n} onPress={() => setShopStars({ ...shopStars, [k]: n })} hitSlop={4}>
+                    <Ionicons name={n <= shopStars[k] ? 'star' : 'star-outline'} size={24} color={colors.honey} />
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : null}
       <Button title="Gửi đánh giá" onPress={submit} style={{ margin: 12 }} />
     </ScrollView>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   hint: { fontFamily: fonts.regular, fontSize: 13, color: colors.green700, backgroundColor: colors.green50, padding: 12 },
-  block: { backgroundColor: colors.white, padding: 14, marginTop: 10 },
+  block: { backgroundColor: colors.surface, padding: 14, marginTop: 10 },
   name: { fontFamily: fonts.medium, fontSize: 14, color: colors.ink },
   muted: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3 },
   stars: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginTop: 14 },
   label: { textAlign: 'center', fontFamily: fonts.semibold, color: colors.honey, marginTop: 6 },
   input: { marginTop: 12, minHeight: 90, borderWidth: 1, borderColor: colors.line, borderRadius: 8, padding: 10, fontFamily: fonts.regular, color: colors.ink, textAlignVertical: 'top' },
+  shopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
+  shopLabel: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink2 },
   photo: { width: 72, height: 72, borderRadius: 6 },
   addPhoto: { width: 72, height: 72, borderRadius: 6, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.green600, alignItems: 'center', justifyContent: 'center' },
   addPhotoText: { fontFamily: fonts.regular, fontSize: 10, color: colors.green700 },
-});
+}),
+);

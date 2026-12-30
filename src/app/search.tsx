@@ -1,14 +1,16 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router, useLocalSearchParams } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import React, { useMemo, useRef, useState } from 'react';
 import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ProductCard } from '../components/ProductCard';
 import { Button, CartButton, Empty } from '../components/ui';
-import { categories, minPrice, shops, totalStock } from '../data/catalog';
+import { categories, minPrice, totalStock } from '../data/catalog';
 import { useStore } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+import { colors, fonts, themed } from '../theme';
+import { goBack } from '../utils/nav';
+import { listenOnce } from '../utils/voice';
 
 type Sort = 'relevant' | 'newest' | 'best' | 'price-asc' | 'price-desc';
 
@@ -20,7 +22,6 @@ const PRICE_RANGES: { label: string; range: [number, number] }[] = [
   { label: '200k - 500k', range: [200000, 500000] },
   { label: 'Trên 500k', range: [500000, Infinity] },
 ];
-const LOCATIONS = [...new Set(shops.map((s) => s.location))];
 const countFilters = (f: Filters) => Object.values(f).filter((v) => v !== undefined && v !== false).length;
 
 /** Bỏ dấu tiếng Việt để tìm "mat ong" ra "mật ong". */
@@ -36,6 +37,7 @@ export default function SearchScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { state, dispatch, cartCount, catalog } = useStore();
+  const LOCATIONS = [...new Set(catalog.shops.map((s) => s.location))];
   const products = catalog.products;
   const [input, setInput] = useState(params.q ?? '');
   const [query, setQuery] = useState(params.q ?? '');
@@ -46,6 +48,9 @@ export default function SearchScreen() {
   const [filters, setFilters] = useState<Filters>({});
   const [draft, setDraft] = useState<Filters>({});
   const [filterOpen, setFilterOpen] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceMsg, setVoiceMsg] = useState('');
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const activeFilters = countFilters(filters);
   const showResults = !!(query || category || tag || onlyFlash);
 
@@ -81,6 +86,19 @@ export default function SearchScreen() {
     dispatch({ type: 'search/add', q });
   };
 
+  const speak = () => {
+    setVoiceMsg('');
+    const ok = listenOnce({
+      onText: (t) => t && submit(t),
+      onError: setVoiceMsg,
+      onEnd: () => setListening(false),
+    });
+    if (ok) return setListening(true);
+    // Máy không có nhận dạng giọng nói trong app: dùng micro có sẵn trên bàn phím
+    inputRef.current?.focus();
+    setVoiceMsg('Bấm biểu tượng micro trên bàn phím rồi nói tên sản phẩm.');
+  };
+
   const cardW = (width - 28) / 2;
   const title = onlyFlash ? 'Flash Sale' : tag === 'freeship' ? 'Freeship' : category ? categories.find((c) => c.id === category)?.name : undefined;
   const suggestions = ['mật ong', 'dầu dừa', 'bột nêm chay', 'nước mắm chay', 'đường mía', 'dầu gội bồ kết'];
@@ -88,12 +106,13 @@ export default function SearchScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <Pressable onPress={() => router.back()} hitSlop={10}>
+        <Pressable onPress={() => goBack()} hitSlop={10}>
           <Ionicons name="arrow-back" size={24} color={colors.green700} />
         </Pressable>
         <View style={styles.inputWrap}>
           <Ionicons name="search" size={18} color={colors.ink3} />
           <TextInput
+            ref={inputRef}
             autoFocus={!showResults}
             value={input}
             onChangeText={setInput}
@@ -108,12 +127,17 @@ export default function SearchScreen() {
               <Ionicons name="close-circle" size={18} color={colors.ink3} />
             </Pressable>
           ) : null}
+          <Pressable onPress={speak} disabled={listening} hitSlop={8} accessibilityLabel="Tìm bằng giọng nói">
+            <Ionicons name={listening ? 'mic' : 'mic-outline'} size={19} color={listening ? colors.red : colors.green700} />
+          </Pressable>
         </View>
         <Pressable style={styles.searchBtn} onPress={() => submit()}>
           <Text style={styles.searchBtnText}>Tìm</Text>
         </Pressable>
         <CartButton count={cartCount} />
       </View>
+
+      {listening || voiceMsg ? <Text style={styles.voice}>{listening ? 'Đang nghe… hãy nói tên sản phẩm' : voiceMsg}</Text> : null}
 
       {!showResults ? (
         <View style={{ padding: 14 }}>
@@ -278,17 +302,19 @@ export default function SearchScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  panel: { width: '82%', maxWidth: 360, backgroundColor: colors.white, paddingHorizontal: 14, gap: 10 },
+const styles = themed(() =>
+  StyleSheet.create({
+  panel: { width: '82%', maxWidth: 360, backgroundColor: colors.surface, paddingHorizontal: 14, gap: 10 },
   panelTitle: { fontFamily: fonts.bold, fontSize: 16, color: colors.green800 },
   group: { fontFamily: fonts.semibold, fontSize: 13, color: colors.ink, marginTop: 10, marginBottom: 4 },
   fChip: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.cream, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 7 },
   fChipOn: { borderColor: colors.green700, backgroundColor: colors.green50 },
   fChipText: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink2 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 10, backgroundColor: colors.white },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 10, backgroundColor: colors.surface },
+  voice: { paddingHorizontal: 14, paddingVertical: 8, backgroundColor: colors.honey50, fontFamily: fonts.regular, fontSize: 13, color: colors.ink2 },
   inputWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, height: 38, borderRadius: 8, borderWidth: 1, borderColor: colors.green600, paddingHorizontal: 10 },
-  input: { flex: 1, fontFamily: fonts.regular, fontSize: 14, color: colors.ink, paddingVertical: 0 },
-  searchBtn: { backgroundColor: colors.green700, borderRadius: 8, paddingHorizontal: 12, height: 38, justifyContent: 'center' },
+  input: { flex: 1, minWidth: 0, fontFamily: fonts.regular, fontSize: 14, color: colors.ink, paddingVertical: 0 },
+  searchBtn: { backgroundColor: colors.fill700, borderRadius: 8, paddingHorizontal: 12, height: 38, justifyContent: 'center' },
   searchBtnText: { color: colors.white, fontFamily: fonts.semibold },
   rowHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   head: { fontFamily: fonts.semibold, fontSize: 14, color: colors.green800, marginBottom: 8 },
@@ -296,13 +322,14 @@ const styles = StyleSheet.create({
   recent: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, borderBottomWidth: 1, borderColor: colors.line },
   recentText: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
+  chip: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
   chipText: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2 },
-  sortBar: { flexDirection: 'row', backgroundColor: colors.white, borderTopWidth: 1, borderColor: colors.line },
+  sortBar: { flexDirection: 'row', backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.line },
   sortItem: { flex: 1, alignItems: 'center', paddingVertical: 12 },
   sortText: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2 },
   sortActive: { color: colors.green700, fontFamily: fonts.semibold },
   filterRow: { flexDirection: 'row', paddingHorizontal: 10, paddingTop: 10 },
   filterChip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.green50, borderColor: colors.green600, borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   filterText: { fontFamily: fonts.medium, fontSize: 12, color: colors.green700 },
-});
+}),
+);

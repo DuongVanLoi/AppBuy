@@ -15,23 +15,19 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Button, Empty, Tag } from "../components/ui";
-import {
-  FREESHIP_THRESHOLD,
-  getShop,
-  shippingMethods,
-  unitPrice,
-  voucherDiscount,
-  vouchers,
-} from "../data/catalog";
+import { bestDeal, FREESHIP_THRESHOLD, shippingMethods, unitPrice, voucherDiscount } from "../data/catalog";
+import { addressLine, ZONE_LABEL, zoneFee } from "../data/regions";
+import { EMPTY_INVOICE, invoiceError, InvoiceForm } from "../components/InvoiceForm";
 import { PAYMENTS } from "../data/payments";
 import type { Order, PaymentMethod, Voucher } from "../data/types";
-import { useCartLines, useStore } from "../store/AppStore";
-import { colors, fonts } from "../theme";
+import { useCartLines, useCatalog, useStore } from "../store/AppStore";
+import { colors, fonts, themed } from "../theme";
 import { uid, vnd } from "../utils/format";
 
 export default function CheckoutScreen() {
   const insets = useSafeAreaInsets();
   const { state, dispatch } = useStore();
+  const { getShop, vouchers, deals } = useCatalog();
   const { lines } = useCartLines();
   const selected = lines.filter((l) => l.selected);
   const address =
@@ -48,6 +44,9 @@ export default function CheckoutScreen() {
   >(null);
   const [placing, setPlacing] = useState(false);
   const [useCoins, setUseCoins] = useState(false);
+  const [wantInvoice, setWantInvoice] = useState(false);
+  const [invoice, setInvoice] = useState(state.invoiceInfo ?? EMPTY_INVOICE);
+  const [invoiceTouched, setInvoiceTouched] = useState(false);
 
   const groups = useMemo(() => {
     const map: Record<string, typeof selected> = {};
@@ -57,14 +56,24 @@ export default function CheckoutScreen() {
         (s, l) => s + unitPrice(l.product, l.variant) * l.qty,
         0,
       );
-      const method = shippingMethods.find(
-        (m) => m.id === (shipping[shopId] ?? "fast"),
-      )!;
+      const from = getShop(shopId)?.location ?? "";
+      const to = address?.province ?? "";
+      // Hỏa tốc chỉ giao nội tỉnh; chọn hỏa tốc rồi đổi sang địa chỉ khác tỉnh thì quay về giao nhanh
+      const options = shippingMethods.map((m) => {
+        const z = zoneFee(m.fee, from, to);
+        return { ...m, fee: z.fee, zone: z.zone, available: m.id !== "express" || z.zone === "noi-tinh" };
+      });
+      const method =
+        options.find((m) => m.id === (shipping[shopId] ?? "fast") && m.available) ?? options.find((m) => m.id === "fast")!;
       const shippingFee = subtotal >= FREESHIP_THRESHOLD ? 0 : method.fee;
-      // Voucher shop: tự áp dụng mã tốt nhất
+      // Combo mua nhiều: giảm theo % trên tiền hàng của shop
+      const qty = items.reduce((s, l) => s + l.qty, 0);
+      const deal = bestDeal(deals, shopId, qty);
+      const dealDiscount = deal ? Math.round((subtotal * deal.percent) / 100) : 0;
+      // Voucher shop: tự áp dụng mã tốt nhất trên số tiền sau combo
       const shopVoucher = vouchers
         .filter((v) => v.shopId === shopId)
-        .map((v) => ({ v, d: voucherDiscount(v, subtotal, shippingFee) }))
+        .map((v) => ({ v, d: voucherDiscount(v, subtotal - dealDiscount, shippingFee) }))
         .sort((a, b) => b.d - a.d)[0];
       const shopDiscount = shopVoucher?.d ?? 0;
       return {
@@ -72,27 +81,31 @@ export default function CheckoutScreen() {
         items,
         subtotal,
         method,
+        options,
         shippingFee,
         shopVoucher: shopDiscount > 0 ? shopVoucher.v : undefined,
         shopDiscount,
+        deal,
+        dealDiscount,
       };
     });
-  }, [selected, shipping]);
+  }, [selected, shipping, deals, vouchers, getShop, address]);
 
   const merchandise = groups.reduce((s, g) => s + g.subtotal, 0);
   const shippingTotal = groups.reduce((s, g) => s + g.shippingFee, 0);
   const shopDiscountTotal = groups.reduce((s, g) => s + g.shopDiscount, 0);
+  const dealTotal = groups.reduce((s, g) => s + g.dealDiscount, 0);
   const platformVoucher = vouchers.find((v) => v.id === platformVoucherId);
   const platformDiscount = platformVoucher
     ? voucherDiscount(
         platformVoucher,
-        merchandise - shopDiscountTotal,
+        merchandise - dealTotal - shopDiscountTotal,
         shippingTotal,
       )
     : 0;
   const beforeCoins = Math.max(
     0,
-    merchandise + shippingTotal - shopDiscountTotal - platformDiscount,
+    merchandise + shippingTotal - dealTotal - shopDiscountTotal - platformDiscount,
   );
   // 1 xu = 1đ, dùng tối đa 50% giá trị đơn
   const coinsUsed = useCoins
@@ -100,6 +113,7 @@ export default function CheckoutScreen() {
     : 0;
   const total = beforeCoins - coinsUsed;
   const outOfStock = selected.filter((l) => l.qty > l.variant.stock);
+  const walletShort = payment === "wallet" && state.wallet < total;
 
   if (!selected.length) {
     return (
@@ -119,16 +133,24 @@ export default function CheckoutScreen() {
       router.push("/address-form");
       return;
     }
-    if (outOfStock.length) return;
+    if (outOfStock.length || walletShort) return;
+    if (wantInvoice && invoiceError(invoice)) {
+      setInvoiceTouched(true);
+      return;
+    }
+    const inv = wantInvoice
+      ? { company: invoice.company.trim(), taxCode: invoice.taxCode.trim(), address: invoice.address.trim(), email: invoice.email.trim() }
+      : undefined;
+    if (inv) dispatch({ type: "invoice/save", info: inv });
     setPlacing(true);
     const now = Date.now();
-    const base = merchandise - shopDiscountTotal || 1;
+    const base = merchandise - dealTotal - shopDiscountTotal || 1;
     let coinsLeft = coinsUsed;
     const orders: Order[] = groups.map((g) => {
       const share = Math.round(
-        (platformDiscount * (g.subtotal - g.shopDiscount)) / base,
+        (platformDiscount * (g.subtotal - g.dealDiscount - g.shopDiscount)) / base,
       );
-      const discount = g.shopDiscount + share;
+      const discount = g.dealDiscount + g.shopDiscount + share;
       const orderCoins = Math.min(
         coinsLeft,
         Math.max(0, g.subtotal + g.shippingFee - discount),
@@ -149,6 +171,7 @@ export default function CheckoutScreen() {
         subtotal: g.subtotal,
         shippingFee: g.shippingFee,
         discount,
+        dealDiscount: g.dealDiscount || undefined,
         total: Math.max(0, g.subtotal + g.shippingFee - discount - orderCoins),
         coinsUsed: orderCoins,
         status: "pending",
@@ -156,6 +179,7 @@ export default function CheckoutScreen() {
         shippingMethod: g.method.name,
         address,
         note: notes[g.shopId],
+        invoice: inv,
         createdAt: now,
         timeline: [{ status: "pending", at: now }],
       };
@@ -194,8 +218,7 @@ export default function CheckoutScreen() {
                   <Text style={styles.addrPhone}>| {address.phone}</Text>
                 </Text>
                 <Text style={styles.addrText}>
-                  {address.detail}, {address.ward}, {address.district},{" "}
-                  {address.province}
+                  {addressLine(address)}
                 </Text>
               </>
             ) : (
@@ -244,6 +267,16 @@ export default function CheckoutScreen() {
                   </View>
                 </View>
               ))}
+              {g.deal ? (
+                <View style={styles.line}>
+                  <Text style={styles.lineLabel}>
+                    Combo mua {g.deal.minQty} giảm {g.deal.percent}%
+                  </Text>
+                  <Text style={[styles.lineValue, { color: colors.honey }]}>
+                    -{vnd(g.dealDiscount)}
+                  </Text>
+                </View>
+              ) : null}
               {g.shopVoucher ? (
                 <View style={styles.line}>
                   <Text style={styles.lineLabel}>Voucher của Shop</Text>
@@ -261,7 +294,8 @@ export default function CheckoutScreen() {
                     Phương thức vận chuyển
                   </Text>
                   <Text style={styles.shipName}>
-                    {g.method.name}{" "}
+                    {g.method.name}
+                    {ZONE_LABEL[g.method.zone] ? ` · ${ZONE_LABEL[g.method.zone]}` : ""}{" "}
                     <Text style={styles.shipEta}>· {g.method.eta}</Text>
                   </Text>
                 </View>
@@ -342,6 +376,14 @@ export default function CheckoutScreen() {
           />
         </View>
 
+        <InvoiceForm
+          enabled={wantInvoice}
+          onToggle={setWantInvoice}
+          value={invoice}
+          onChange={setInvoice}
+          showError={invoiceTouched}
+        />
+
         {/* Thanh toán */}
         <Pressable
           style={[styles.block, styles.line]}
@@ -362,6 +404,9 @@ export default function CheckoutScreen() {
           <Text style={styles.shopName}>Chi tiết thanh toán</Text>
           <SumRow label="Tổng tiền hàng" value={vnd(merchandise)} />
           <SumRow label="Tổng phí vận chuyển" value={vnd(shippingTotal)} />
+          {dealTotal > 0 ? (
+            <SumRow label="Combo mua nhiều" value={`-${vnd(dealTotal)}`} accent />
+          ) : null}
           {shopDiscountTotal > 0 ? (
             <SumRow
               label="Voucher của Shop"
@@ -392,6 +437,12 @@ export default function CheckoutScreen() {
             <Text style={[styles.price, { fontSize: 18 }]}>{vnd(total)}</Text>
           </View>
         </View>
+        {walletShort ? (
+          <Text style={[styles.terms, { color: colors.red }]}>
+            Số dư Ví VHFresh Pay ({vnd(state.wallet)}) không đủ. Hãy nạp thêm
+            hoặc chọn phương thức khác.
+          </Text>
+        ) : null}
         {outOfStock.length ? (
           <Text style={[styles.terms, { color: colors.red }]}>
             Không đủ hàng:{" "}
@@ -411,7 +462,10 @@ export default function CheckoutScreen() {
         <View style={{ flex: 1, alignItems: "flex-end", marginRight: 12 }}>
           <Text style={styles.lineLabel}>Tổng thanh toán</Text>
           <Text style={[styles.price, { fontSize: 18 }]}>{vnd(total)}</Text>
-          {shopDiscountTotal + platformDiscount + coinsUsed > 0 ? (
+          {wantInvoice && invoiceTouched && invoiceError(invoice) ? (
+            <Text style={{ fontSize: 11, color: colors.red, fontFamily: fonts.regular }}>Hóa đơn VAT chưa đủ thông tin</Text>
+          ) : null}
+          {dealTotal + shopDiscountTotal + platformDiscount + coinsUsed > 0 ? (
             <Text
               style={{
                 fontSize: 11,
@@ -419,14 +473,15 @@ export default function CheckoutScreen() {
                 fontFamily: fonts.regular,
               }}
             >
-              Tiết kiệm {vnd(shopDiscountTotal + platformDiscount + coinsUsed)}
+              Tiết kiệm{" "}
+              {vnd(dealTotal + shopDiscountTotal + platformDiscount + coinsUsed)}
             </Text>
           ) : null}
         </View>
         <Button
           title={address ? "Đặt hàng" : "Thêm địa chỉ"}
           onPress={placeOrder}
-          disabled={outOfStock.length > 0}
+          disabled={outOfStock.length > 0 || walletShort}
           loading={placing}
           style={{ paddingHorizontal: 28 }}
         />
@@ -485,6 +540,7 @@ export default function CheckoutScreen() {
             ) : picker === "payment" ? (
               <>
                 <Text style={styles.sheetTitle}>Phương thức thanh toán</Text>
+                <ScrollView style={{ flexShrink: 1 }}>
                 {PAYMENTS.map((p) => (
                   <Pressable
                     key={p.id}
@@ -497,7 +553,12 @@ export default function CheckoutScreen() {
                     <Ionicons name={p.icon} size={22} color={colors.green700} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.optionText}>{p.name}</Text>
-                      {p.note ? (
+                      {p.id === "wallet" ? (
+                        <Text style={styles.optionNote}>
+                          Số dư: {vnd(state.wallet)}
+                          {state.wallet < total ? " · Không đủ" : ""}
+                        </Text>
+                      ) : p.note ? (
                         <Text style={styles.optionNote}>
                           {p.note} (bản demo coi như đã thanh toán)
                         </Text>
@@ -514,17 +575,19 @@ export default function CheckoutScreen() {
                     />
                   </Pressable>
                 ))}
+                </ScrollView>
               </>
             ) : picker ? (
               <>
                 <Text style={styles.sheetTitle}>Phương thức vận chuyển</Text>
-                {shippingMethods.map((m) => {
+                {(groups.find((g) => g.shopId === picker.shipFor)?.options ?? []).map((m) => {
                   const shopId = picker.shipFor;
-                  const active = (shipping[shopId] ?? "fast") === m.id;
+                  const active = groups.find((g) => g.shopId === shopId)?.method.id === m.id;
                   return (
                     <Pressable
                       key={m.id}
-                      style={styles.option}
+                      style={[styles.option, !m.available && { opacity: 0.45 }]}
+                      disabled={!m.available}
                       onPress={() => {
                         setShipping({ ...shipping, [shopId]: m.id });
                         setPicker(null);
@@ -539,7 +602,10 @@ export default function CheckoutScreen() {
                         <Text style={styles.optionText}>
                           {m.name} · {vnd(m.fee)}
                         </Text>
-                        <Text style={styles.optionNote}>{m.eta}</Text>
+                        <Text style={styles.optionNote}>
+                          {m.available ? m.eta : "Chỉ áp dụng khi shop và người nhận cùng tỉnh/thành"}
+                          {m.available && ZONE_LABEL[m.zone] ? ` · ${ZONE_LABEL[m.zone]}` : ""}
+                        </Text>
                       </View>
                       <Ionicons
                         name={active ? "radio-button-on" : "radio-button-off"}
@@ -620,12 +686,13 @@ function VoucherOption({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   address: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    backgroundColor: colors.white,
+    backgroundColor: colors.surface,
     padding: 14,
   },
   addrName: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
@@ -636,8 +703,8 @@ const styles = StyleSheet.create({
     color: colors.ink2,
     marginTop: 3,
   },
-  stripe: { height: 3, backgroundColor: colors.honey, opacity: 0.6 },
-  block: { backgroundColor: colors.white, marginTop: 10 },
+  stripe: { height: 3, backgroundColor: colors.fillHoney, opacity: 0.6 },
+  block: { backgroundColor: colors.surface, marginTop: 10 },
   shopHead: { flexDirection: "row", alignItems: "center", gap: 8, padding: 12 },
   shopName: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
   item: {
@@ -695,7 +762,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: colors.white,
+    backgroundColor: colors.surface,
     borderTopWidth: 1,
     borderColor: colors.line,
     flexDirection: "row",
@@ -704,11 +771,11 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
   sheet: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.surface,
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     padding: 16,
-    maxHeight: "75%",
+    maxHeight: "85%",
   },
   sheetTitle: {
     fontFamily: fonts.bold,
@@ -735,8 +802,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 6,
-    backgroundColor: colors.honey,
+    backgroundColor: colors.fillHoney,
     alignItems: "center",
     justifyContent: "center",
   },
-});
+}),
+);

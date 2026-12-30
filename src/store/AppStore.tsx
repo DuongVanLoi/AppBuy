@@ -1,20 +1,49 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { ActivityIndicator, View } from 'react-native';
 
-import { getVariant, seedProducts } from '../data/catalog';
+import {
+  FREESHIP_THRESHOLD,
+  getVariant,
+  listPrice,
+  minPrice,
+  platformFlashPicks,
+  seedDeals,
+  seedProducts,
+  seedQuestions,
+  seedShops,
+  seedVouchers,
+  shippingMethods,
+  totalStock,
+  unitPrice,
+} from '../data/catalog';
+import { zoneFee } from '../data/regions';
 import type {
   Address,
   CartItem,
   ChatMessage,
   CoinEntry,
+  Deal,
+  FlashEntry,
   Notification,
   Order,
   OrderItem,
+  PriceWatch,
   OrderStatus,
   Product,
+  Question,
+  Report,
   Review,
+  Invoice,
+  Shop,
+  ShopRating,
+  Subscription,
   User,
+  Voucher,
+  WalletEntry,
 } from '../data/types';
+import { colors } from '../theme';
+import { isLive, slotsFrom, slotStart } from '../utils/flash';
 import { uid } from '../utils/format';
 
 // Trạng thái app lưu trên máy (AsyncStorage) – toàn bộ là DỮ LIỆU MẪU.
@@ -46,6 +75,33 @@ type State = {
   coins: number;
   coinHistory: CoinEntry[];
   checkins: string[]; // các ngày đã điểm danh, dạng YYYY-MM-DD
+  wallet: number;
+  walletHistory: WalletEntry[];
+  /** Shop do người dùng đăng ký và shop đang quản lý trong Kênh người bán. */
+  customShops: Shop[];
+  sellerShopId: string | null;
+  shopVouchers: Voucher[];
+  customDeals: Deal[];
+  removedDeals: string[];
+  /** Câu hỏi về sản phẩm (gồm cả câu trả lời của shop), theo sản phẩm. */
+  questions: Record<string, Question[]>;
+  reports: Report[];
+  flashEntries: FlashEntry[];
+  flashReminders: { productId: string; slot: string }[];
+  /** Mã giới thiệu đã nhập, đã nhận thưởng chưa, và bạn bè đã mời (giả lập). */
+  referredBy: string | null;
+  referralRewarded: boolean;
+  invited: { name: string; at: number }[];
+  subscriptions: Subscription[];
+  priceWatch: PriceWatch[];
+  onboarded: boolean;
+  shopRatings: Record<string, ShopRating[]>;
+  invoiceInfo: Invoice | null;
+  /** Chỉnh sửa trang trí của shop mẫu (shop tự đăng ký sửa thẳng trong customShops). */
+  shopEdits: Record<string, Partial<Shop>>;
+  lastSpinDay: string | null;
+  spins: { prize: string; at: number }[];
+  themeMode: 'system' | 'light' | 'dark';
 };
 
 const now = Date.now();
@@ -89,6 +145,29 @@ const initialState: State = {
   coins: 0,
   coinHistory: [],
   checkins: [],
+  wallet: 0,
+  walletHistory: [],
+  customShops: [],
+  sellerShopId: null,
+  shopVouchers: [],
+  customDeals: [],
+  removedDeals: [],
+  questions: {},
+  reports: [],
+  flashEntries: [],
+  flashReminders: [],
+  referredBy: null,
+  referralRewarded: false,
+  invited: [],
+  subscriptions: [],
+  priceWatch: [],
+  onboarded: false,
+  shopRatings: {},
+  invoiceInfo: null,
+  shopEdits: {},
+  lastSpinDay: null,
+  spins: [],
+  themeMode: 'system',
 };
 
 export type Action =
@@ -124,7 +203,40 @@ export type Action =
   | { type: 'search/clear' }
   | { type: 'viewed/add'; productId: string }
   | { type: 'viewed/clear' }
-  | { type: 'coins/checkin'; date: string; amount: number };
+  | { type: 'coins/checkin'; date: string; amount: number }
+  | { type: 'orders/cancel'; id: string; by: 'buyer' | 'seller'; reason: string }
+  | { type: 'wallet/topup'; amount: number }
+  | { type: 'user/update'; patch: Partial<User> }
+  | { type: 'shop/register'; shop: Shop }
+  | { type: 'shop/update'; shop: Shop }
+  | { type: 'seller/use'; shopId: string | null }
+  | { type: 'voucher/create'; voucher: Voucher }
+  | { type: 'voucher/delete'; id: string }
+  | { type: 'deal/create'; deal: Deal }
+  | { type: 'deal/delete'; id: string }
+  | { type: 'question/ask'; productId: string; question: Question }
+  | { type: 'question/answer'; productId: string; id: string; answer: string }
+  | { type: 'report/add'; report: Report }
+  | { type: 'tick'; now: number }
+  | { type: 'onboarding/done' }
+  | { type: 'shop/rate'; shopId: string; rating: ShopRating }
+  | { type: 'invoice/save'; info: Invoice }
+  | { type: 'shop/decorate'; id: string; patch: Pick<Shop, 'cover' | 'banners' | 'featured' | 'featuredTitle'> }
+  | { type: 'spin/result'; day: string; prize: SpinPrize }
+  | { type: 'theme/set'; mode: State['themeMode'] }
+  | { type: 'flash/register'; entry: FlashEntry }
+  | { type: 'flash/unregister'; id: string }
+  | { type: 'flash/remind'; productId: string; slot: string }
+  | { type: 'referral/apply'; code: string }
+  | { type: 'referral/simulate'; name: string }
+  | { type: 'subs/create'; sub: Subscription }
+  | { type: 'subs/update'; id: string; patch: Partial<Subscription> }
+  | { type: 'subs/cancel'; id: string }
+  | { type: 'subs/runNow'; id: string }
+  | { type: 'watch/toggle'; productId: string }
+  | { type: 'admin/shopStatus'; id: string; status: NonNullable<Shop['status']> }
+  | { type: 'admin/productReview'; id: string; review: 'approved' | 'rejected' }
+  | { type: 'admin/report'; id: string; action: 'dismiss' | 'removeProduct' | 'suspendShop' };
 
 const STATUS_TEXT: Record<OrderStatus, string> = {
   pending: 'đã được đặt thành công và đang chờ người bán xác nhận',
@@ -197,6 +309,138 @@ function addCoins(state: State, amount: number, reason: string): State {
     ...state,
     coins: Math.max(0, state.coins + amount),
     coinHistory: [{ id: uid('C'), amount, reason, at: Date.now() }, ...state.coinHistory].slice(0, 100),
+  };
+}
+
+function addWallet(state: State, amount: number, reason: string, orderId?: string): State {
+  if (!amount) return state;
+  return {
+    ...state,
+    wallet: Math.max(0, state.wallet + amount),
+    walletHistory: [{ id: uid('W'), amount, reason, at: Date.now(), orderId }, ...state.walletHistory].slice(0, 200),
+  };
+}
+
+const CARRIERS: Record<string, string> = { 'Hỏa tốc': 'Ahamove', 'Tiết kiệm': 'GHTK', Nhanh: 'GHN' };
+const carrierFor = (method: string) => Object.entries(CARRIERS).find(([k]) => method.includes(k))?.[1] ?? 'GHN';
+
+/** Hủy đơn: hoàn kho, hoàn xu, hoàn tiền vào ví nếu đã thanh toán trước. */
+function cancelOrder(state: State, order: Order, by: 'buyer' | 'seller', reason: string): State {
+  const prepaid = order.payment !== 'cod';
+  let next: State = {
+    ...state,
+    orders: state.orders.map((o) =>
+      o.id === order.id
+        ? {
+            ...o,
+            status: 'cancelled',
+            cancel: { by, reason },
+            refundedToWallet: prepaid ? o.total : undefined,
+            timeline: [...o.timeline, { status: 'cancelled' as const, at: Date.now() }],
+          }
+        : o,
+    ),
+    notifications: [
+      notif({
+        kind: 'order',
+        title: by === 'seller' ? 'Người bán đã hủy đơn' : 'Đã hủy đơn hàng',
+        body: `Đơn ${order.id} đã bị hủy. Lý do: ${reason}.${prepaid ? ` Đã hoàn ${order.total.toLocaleString('vi-VN')}đ vào Ví VHFresh Pay.` : ''}`,
+        orderId: order.id,
+      }),
+      ...state.notifications,
+    ],
+  };
+  next = adjustProducts(next, order.items, +1);
+  next = addCoins(next, order.coinsUsed ?? 0, `Hoàn xu đơn hủy ${order.id}`);
+  if (prepaid) next = addWallet(next, order.total, `Hoàn tiền đơn hủy ${order.id}`, order.id);
+  return next;
+}
+
+export type SpinPrize = { label: string; coins?: number; voucher?: Voucher };
+
+export const REFERRAL_REWARD = 10000;
+export const SUBSCRIPTION_DISCOUNT = 5; // % giảm cho đơn định kỳ
+const DAY = 24 * 3600_000;
+
+/** Mã giới thiệu cố định của một tài khoản. */
+export function referralCodeOf(user: User): string {
+  let h = 0;
+  for (const c of user.id + user.phone) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `VH${h.toString(36).toUpperCase().slice(0, 6).padEnd(6, '0')}`;
+}
+
+/** Tạo một đơn từ gói mua định kỳ (nếu đủ điều kiện). */
+function runSubscription(state: State, sub: Subscription, at: number): State {
+  const product = findProduct(state, sub.productId);
+  const address = state.addresses.find((a) => a.isDefault) ?? state.addresses[0];
+  const fail = (body: string): State => ({
+    ...state,
+    subscriptions: state.subscriptions.map((x) => (x.id === sub.id ? { ...x, nextAt: at + sub.everyDays * DAY } : x)),
+    notifications: [notif({ kind: 'order', title: 'Chưa tạo được đơn định kỳ', body }), ...state.notifications],
+  });
+  if (!product || product.hidden || product.banned) return fail('Sản phẩm trong gói mua định kỳ đã ngừng bán.');
+  if (!address) return fail('Bạn chưa có địa chỉ nhận hàng. Vui lòng thêm địa chỉ.');
+  const variant = getVariant(product, sub.variantId);
+  if (variant.stock < sub.qty) return fail(`${product.name} (${variant.name}) tạm hết hàng. Shop sẽ giao ở đợt sau.`);
+  const price = unitPrice(product, variant);
+  const subtotal = price * sub.qty;
+  const shop = seedShops.find((x) => x.id === product.shopId) ?? state.customShops.find((x) => x.id === product.shopId);
+  const base = shippingMethods[0];
+  const shippingFee = subtotal >= FREESHIP_THRESHOLD ? 0 : zoneFee(base.fee, shop?.location ?? '', address.province).fee;
+  const discount = Math.round((subtotal * SUBSCRIPTION_DISCOUNT) / 100);
+  const order: Order = {
+    id: uid('VH'),
+    shopId: product.shopId,
+    items: [{ productId: product.id, variantId: variant.id, name: product.name, variantName: variant.name, image: product.images[0], price, qty: sub.qty }],
+    subtotal,
+    shippingFee,
+    discount,
+    total: subtotal + shippingFee - discount,
+    status: 'pending',
+    payment: 'cod',
+    shippingMethod: base.name,
+    address,
+    note: 'Đơn mua định kỳ',
+    createdAt: at,
+    timeline: [{ status: 'pending', at }],
+    subscriptionId: sub.id,
+  };
+  let next: State = {
+    ...state,
+    orders: [order, ...state.orders],
+    subscriptions: state.subscriptions.map((x) =>
+      x.id === sub.id ? { ...x, nextAt: at + sub.everyDays * DAY, orders: [order.id, ...x.orders] } : x,
+    ),
+    notifications: [
+      notif({ kind: 'order', title: 'Đã tạo đơn định kỳ', body: `Đơn ${order.id}: ${sub.qty} x ${product.name}. Thanh toán khi nhận hàng.`, orderId: order.id }),
+      ...state.notifications,
+    ],
+  };
+  next = adjustProducts(next, order.items, -1);
+  return next;
+}
+
+/** Báo cho người theo dõi giá khi sản phẩm giảm giá hoặc có hàng lại. */
+function checkWatches(state: State, before: Product | undefined, after: Product): State {
+  const w = state.priceWatch.find((x) => x.productId === after.id);
+  if (!w || !before) return state;
+  const newPrice = minPrice(after);
+  const backInStock = !w.inStock && totalStock(after) > 0;
+  const dropped = newPrice < w.price;
+  if (!dropped && !backInStock) return state;
+  return {
+    ...state,
+    priceWatch: state.priceWatch.map((x) => (x.productId === after.id ? { ...x, price: newPrice, inStock: totalStock(after) > 0 } : x)),
+    notifications: [
+      notif({
+        kind: 'promo',
+        title: dropped ? 'Sản phẩm bạn theo dõi đã giảm giá' : 'Sản phẩm bạn theo dõi đã có hàng lại',
+        body: dropped
+          ? `${after.name} giảm từ ${w.price.toLocaleString('vi-VN')}đ còn ${newPrice.toLocaleString('vi-VN')}đ.`
+          : `${after.name} đã có hàng trở lại. Mua ngay kẻo hết!`,
+      }),
+      ...state.notifications,
+    ],
   };
 }
 
@@ -283,25 +527,31 @@ function reducer(state: State, action: Action): State {
         action.orders.flatMap((o) => o.items),
         -1,
       );
+      const paidByWallet = action.orders.filter((o) => o.payment === 'wallet').reduce((s, o) => s + o.total, 0);
+      if (paidByWallet) next = addWallet(next, -paidByWallet, `Thanh toán ${action.orders.length} đơn hàng`, action.orders[0].id);
       return addCoins(next, -action.coinsUsed, 'Dùng xu khi thanh toán');
     }
     case 'orders/status': {
       const order = state.orders.find((o) => o.id === action.id);
       if (!order || order.status === action.status) return state;
+      if (action.status === 'cancelled') return cancelOrder(state, order, 'buyer', 'Không còn nhu cầu');
+      const tracking =
+        action.status === 'shipping' && !order.tracking
+          ? { carrier: carrierFor(order.shippingMethod), code: `VN${order.id.replace(/\D/g, '').slice(-6).padStart(6, '0')}${Math.floor(Math.random() * 900 + 100)}` }
+          : order.tracking;
       let next: State = {
         ...state,
         orders: state.orders.map((o) =>
-          o.id === action.id ? { ...o, status: action.status, timeline: [...o.timeline, { status: action.status, at: Date.now() }] } : o,
+          o.id === action.id ? { ...o, status: action.status, tracking, timeline: [...o.timeline, { status: action.status, at: Date.now() }] } : o,
         ),
         notifications: [orderNotif(order, action.status), ...state.notifications],
       };
-      if (action.status === 'cancelled') {
-        next = adjustProducts(next, order.items, +1);
-        next = addCoins(next, order.coinsUsed ?? 0, `Hoàn xu đơn hủy ${order.id}`);
-      }
       if (action.status === 'delivered') {
         next = adjustProducts(next, order.items, 0, +1);
         next = addCoins(next, Math.floor(order.total / 100), `Thưởng 1% đơn ${order.id}`);
+        if (next.referredBy && !next.referralRewarded) {
+          next = addCoins({ ...next, referralRewarded: true }, REFERRAL_REWARD, `Thưởng đơn đầu tiên (mã ${next.referredBy})`);
+        }
       }
       return next;
     }
@@ -345,14 +595,18 @@ function reducer(state: State, action: Action): State {
             kind: 'order',
             title: action.approve ? 'Yêu cầu trả hàng được chấp nhận' : 'Yêu cầu trả hàng bị từ chối',
             body: action.approve
-              ? `Đơn ${order.id} sẽ được hoàn ${order.returnRequest.refund.toLocaleString('vi-VN')}đ trong 3-5 ngày làm việc.`
+              ? `Đã hoàn ${order.returnRequest.refund.toLocaleString('vi-VN')}đ của đơn ${order.id} vào Ví VHFresh Pay.`
               : `Người bán đã từ chối yêu cầu trả hàng cho đơn ${order.id}. Bạn có thể chat với shop để được hỗ trợ.`,
             orderId: order.id,
           }),
           ...state.notifications,
         ],
       };
-      if (action.approve) next = adjustProducts(next, order.items, +1, -1);
+      if (action.approve) {
+        next = adjustProducts(next, order.items, +1, -1);
+        next = addWallet(next, order.returnRequest.refund, `Hoàn tiền trả hàng ${order.id}`, order.id);
+        next = { ...next, orders: next.orders.map((o) => (o.id === order.id ? { ...o, refundedToWallet: order.returnRequest!.refund } : o)) };
+      }
       return next;
     }
 
@@ -370,8 +624,14 @@ function reducer(state: State, action: Action): State {
         },
       };
 
-    case 'product/upsert':
-      return { ...state, ...writeProduct(state, action.product) };
+    case 'product/upsert': {
+      const before = findProduct(state, action.product.id);
+      const isSeed = seedProducts.some((p) => p.id === action.product.id);
+      // Sản phẩm mới, hoặc sản phẩm bị từ chối được sửa lại, phải chờ sàn duyệt
+      const product: Product =
+        !isSeed && (!before || before.review === 'rejected') ? { ...action.product, review: 'pending' } : action.product;
+      return checkWatches({ ...state, ...writeProduct(state, product) }, before, product);
+    }
     case 'product/toggleHidden': {
       const p = findProduct(state, action.productId);
       return p ? { ...state, ...writeProduct(state, { ...p, hidden: !p.hidden }) } : state;
@@ -410,6 +670,220 @@ function reducer(state: State, action: Action): State {
     case 'coins/checkin':
       if (state.checkins.includes(action.date)) return state;
       return addCoins({ ...state, checkins: [...state.checkins, action.date].slice(-60) }, action.amount, 'Điểm danh hằng ngày');
+
+    case 'orders/cancel': {
+      const order = state.orders.find((o) => o.id === action.id);
+      if (!order || (order.status !== 'pending' && order.status !== 'packing')) return state;
+      return cancelOrder(state, order, action.by, action.reason);
+    }
+    case 'wallet/topup':
+      return addWallet(state, action.amount, 'Nạp tiền vào ví (demo)');
+    case 'user/update':
+      return state.user ? { ...state, user: { ...state.user, ...action.patch } } : state;
+
+    case 'shop/register':
+      return {
+        ...state,
+        customShops: [{ ...action.shop, status: 'pending' }, ...state.customShops],
+        sellerShopId: action.shop.id,
+        notifications: [
+          notif({ kind: 'system', title: 'Đã nhận hồ sơ mở shop', body: `Shop "${action.shop.name}" đang chờ VHFresh duyệt (thường trong 24 giờ).` }),
+          ...state.notifications,
+        ],
+      };
+    case 'shop/update':
+      return { ...state, customShops: state.customShops.map((s) => (s.id === action.shop.id ? action.shop : s)) };
+    case 'seller/use':
+      return { ...state, sellerShopId: action.shopId };
+    case 'voucher/create':
+      return { ...state, shopVouchers: [action.voucher, ...state.shopVouchers] };
+    case 'voucher/delete':
+      return { ...state, shopVouchers: state.shopVouchers.filter((v) => v.id !== action.id) };
+    case 'deal/create':
+      return { ...state, customDeals: [...state.customDeals, action.deal] };
+    case 'deal/delete':
+      return state.customDeals.some((d) => d.id === action.id)
+        ? { ...state, customDeals: state.customDeals.filter((d) => d.id !== action.id) }
+        : { ...state, removedDeals: [...state.removedDeals, action.id] };
+
+    case 'question/ask':
+      return {
+        ...state,
+        questions: { ...state.questions, [action.productId]: [action.question, ...(state.questions[action.productId] ?? [])] },
+      };
+    case 'question/answer':
+      return {
+        ...state,
+        questions: {
+          ...state.questions,
+          [action.productId]: (state.questions[action.productId] ?? []).map((q) =>
+            q.id === action.id ? { ...q, answer: action.answer, answerAt: Date.now() } : q,
+          ),
+        },
+      };
+    case 'onboarding/done':
+      return { ...state, onboarded: true };
+    case 'shop/rate':
+      return {
+        ...state,
+        shopRatings: { ...state.shopRatings, [action.shopId]: [action.rating, ...(state.shopRatings[action.shopId] ?? [])] },
+        orders: state.orders.map((o) => (o.id === action.rating.orderId ? { ...o, shopRated: true } : o)),
+      };
+    case 'invoice/save':
+      return { ...state, invoiceInfo: action.info };
+    case 'shop/decorate':
+      if (state.customShops.some((x) => x.id === action.id))
+        return { ...state, customShops: state.customShops.map((x) => (x.id === action.id ? { ...x, ...action.patch } : x)) };
+      return { ...state, shopEdits: { ...state.shopEdits, [action.id]: { ...state.shopEdits[action.id], ...action.patch } } };
+    case 'spin/result': {
+      if (state.lastSpinDay === action.day) return state;
+      let next: State = { ...state, lastSpinDay: action.day, spins: [{ prize: action.prize.label, at: Date.now() }, ...state.spins].slice(0, 20) };
+      if (action.prize.coins) next = addCoins(next, action.prize.coins, 'Vòng quay may mắn');
+      if (action.prize.voucher) {
+        const v = action.prize.voucher;
+        next = { ...next, shopVouchers: [v, ...next.shopVouchers], savedVouchers: [...new Set([...next.savedVouchers, v.id])] };
+      }
+      return next;
+    }
+    case 'theme/set':
+      return { ...state, themeMode: action.mode };
+    case 'tick': {
+      let next = state;
+      // Nhắc Flash Sale: khung giờ đã bắt đầu
+      const due = next.flashReminders.filter((r) => slotStart(r.slot) <= action.now);
+      if (due.length) {
+        next = {
+          ...next,
+          flashReminders: next.flashReminders.filter((r) => slotStart(r.slot) > action.now),
+          notifications: [
+            ...due.map((r) =>
+              notif({
+                kind: 'promo',
+                title: '⚡ Flash Sale đã bắt đầu',
+                body: `${findProduct(next, r.productId)?.name ?? 'Sản phẩm bạn quan tâm'} đang giảm giá. Số lượng có hạn!`,
+              }),
+            ),
+            ...next.notifications,
+          ],
+        };
+      }
+      // Mua định kỳ đến hạn
+      for (const sub of next.subscriptions) if (sub.active && sub.nextAt <= action.now) next = runSubscription(next, sub, action.now);
+      return next;
+    }
+    case 'flash/register':
+      return { ...state, flashEntries: [...state.flashEntries, action.entry] };
+    case 'flash/unregister':
+      return { ...state, flashEntries: state.flashEntries.filter((e) => e.id !== action.id) };
+    case 'flash/remind': {
+      const has = state.flashReminders.some((r) => r.productId === action.productId && r.slot === action.slot);
+      return {
+        ...state,
+        flashReminders: has
+          ? state.flashReminders.filter((r) => !(r.productId === action.productId && r.slot === action.slot))
+          : [...state.flashReminders, { productId: action.productId, slot: action.slot }],
+      };
+    }
+
+    case 'referral/apply':
+      return state.referredBy ? state : { ...state, referredBy: action.code.toUpperCase() };
+    case 'referral/simulate':
+      return addCoins({ ...state, invited: [{ name: action.name, at: Date.now() }, ...state.invited] }, REFERRAL_REWARD, `Bạn ${action.name} đặt đơn đầu tiên`);
+
+    case 'subs/create': {
+      const created: State = {
+        ...state,
+        subscriptions: [action.sub, ...state.subscriptions],
+        notifications: [
+          notif({ kind: 'system', title: 'Đã đăng ký mua định kỳ', body: `Đơn đầu tiên sẽ được tạo vào ${new Date(action.sub.nextAt).toLocaleDateString('vi-VN')}.` }),
+          ...state.notifications,
+        ],
+      };
+      // Chọn "Ngay bây giờ": tạo đơn đầu tiên luôn
+      return action.sub.nextAt <= action.sub.createdAt ? runSubscription(created, action.sub, action.sub.createdAt) : created;
+    }
+    case 'subs/update':
+      return { ...state, subscriptions: state.subscriptions.map((x) => (x.id === action.id ? { ...x, ...action.patch } : x)) };
+    case 'subs/cancel':
+      return { ...state, subscriptions: state.subscriptions.filter((x) => x.id !== action.id) };
+    case 'subs/runNow': {
+      const sub = state.subscriptions.find((x) => x.id === action.id);
+      return sub ? runSubscription(state, sub, Date.now()) : state;
+    }
+
+    case 'watch/toggle': {
+      if (state.priceWatch.some((w) => w.productId === action.productId))
+        return { ...state, priceWatch: state.priceWatch.filter((w) => w.productId !== action.productId) };
+      const p = findProduct(state, action.productId);
+      if (!p) return state;
+      return { ...state, priceWatch: [{ productId: p.id, price: minPrice(p), inStock: totalStock(p) > 0, at: Date.now() }, ...state.priceWatch] };
+    }
+
+    case 'admin/shopStatus': {
+      const shop = state.customShops.find((x) => x.id === action.id);
+      if (!shop) return state;
+      const text: Record<string, string> = {
+        active: `Shop "${shop.name}" đã được duyệt và bắt đầu hiển thị với người mua.`,
+        rejected: `Hồ sơ shop "${shop.name}" chưa đạt yêu cầu. Vui lòng cập nhật thông tin và gửi lại.`,
+        suspended: `Shop "${shop.name}" bị tạm khóa do vi phạm quy định. Liên hệ hotline để được hỗ trợ.`,
+        pending: '',
+      };
+      return {
+        ...state,
+        customShops: state.customShops.map((x) => (x.id === action.id ? { ...x, status: action.status } : x)),
+        notifications: text[action.status]
+          ? [notif({ kind: 'system', title: 'Cập nhật trạng thái shop', body: text[action.status] }), ...state.notifications]
+          : state.notifications,
+      };
+    }
+    case 'admin/productReview': {
+      const p = findProduct(state, action.id);
+      if (!p) return state;
+      return {
+        ...state,
+        ...writeProduct(state, { ...p, review: action.review }),
+        notifications: [
+          notif({
+            kind: 'system',
+            title: action.review === 'approved' ? 'Sản phẩm đã được duyệt' : 'Sản phẩm bị từ chối',
+            body: action.review === 'approved' ? `"${p.name}" đã hiển thị trên VHFresh.` : `"${p.name}" chưa đạt yêu cầu. Hãy sửa lại thông tin rồi lưu để gửi duyệt lại.`,
+          }),
+          ...state.notifications,
+        ],
+      };
+    }
+    case 'admin/report': {
+      const r = state.reports.find((x) => x.id === action.id);
+      if (!r) return state;
+      let next: State = {
+        ...state,
+        reports: state.reports.map((x) => (x.id === action.id ? { ...x, status: action.action === 'dismiss' ? 'dismissed' : 'actioned' } : x)),
+      };
+      if (action.action === 'removeProduct' && r.target === 'product') {
+        const p = findProduct(next, r.targetId);
+        if (p) next = { ...next, ...writeProduct(next, { ...p, banned: true }) };
+      }
+      if (action.action === 'suspendShop') {
+        const shopId = r.target === 'shop' ? r.targetId : findProduct(next, r.targetId)?.shopId;
+        if (shopId && next.customShops.some((x) => x.id === shopId)) {
+          next = { ...next, customShops: next.customShops.map((x) => (x.id === shopId ? { ...x, status: 'suspended' } : x)) };
+        } else if (shopId) {
+          // Shop mẫu: gỡ toàn bộ sản phẩm để mô phỏng việc khóa shop
+          for (const p of seedProducts.filter((x) => x.shopId === shopId)) next = { ...next, ...writeProduct(next, { ...(findProduct(next, p.id) ?? p), banned: true }) };
+        }
+      }
+      return next;
+    }
+
+    case 'report/add':
+      return {
+        ...state,
+        reports: [{ ...action.report, status: 'open' }, ...state.reports],
+        notifications: [
+          notif({ kind: 'system', title: 'Đã nhận báo cáo', body: 'Cảm ơn bạn. VHFresh sẽ xem xét báo cáo trong vòng 24 giờ.' }),
+          ...state.notifications,
+        ],
+      };
   }
 }
 
@@ -428,6 +902,15 @@ type Catalog = {
   /** Sản phẩm đang bán, hiển thị cho người mua. */
   products: Product[];
   getProduct: (id: string) => Product | undefined;
+  shops: Shop[];
+  getShop: (id: string) => Shop | undefined;
+  /** Thời điểm hiện tại theo đồng hồ của app (cập nhật mỗi 30 giây). */
+  now: number;
+  /** Voucher sàn + voucher shop (kể cả voucher người bán tạo). */
+  vouchers: Voucher[];
+  deals: Deal[];
+  /** Hỏi đáp của một sản phẩm: câu hỏi mới nhất trước. */
+  questionsFor: (productId: string) => Question[];
 };
 
 type Store = {
@@ -444,6 +927,23 @@ const Ctx = createContext<Store | null>(null);
 export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Đồng hồ của app: mỗi 30 giây cập nhật giá Flash Sale, gửi nhắc giờ mở bán và tạo đơn mua định kỳ đến hạn.
+  useEffect(() => {
+    if (!state.hydrated) return;
+    const run = () => {
+      const t = Date.now();
+      setNow(t);
+      dispatch({ type: 'tick', now: t });
+    };
+    const first = setTimeout(run, 0);
+    const timer = setInterval(run, 30_000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [state.hydrated]);
 
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY)
@@ -460,12 +960,37 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }, 300);
   }, [state]);
 
-  const { productEdits, customProducts, userReviews } = state;
+  const { productEdits, customProducts, userReviews, customShops, shopVouchers, customDeals, removedDeals, questions, flashEntries, shopEdits } = state;
   const catalog = useMemo<Catalog>(() => {
-    const all = buildCatalog({ productEdits, customProducts, userReviews });
+    const liveSlot = slotsFrom(now, 1)[0].key;
+    const live = new Map([...platformFlashPicks(liveSlot), ...flashEntries.filter((e) => isLive(e.slot, now))].map((e) => [e.productId, e]));
+    const all = buildCatalog({ productEdits, customProducts, userReviews }).map((p) => {
+      const e = live.get(p.id);
+      // Sản phẩm người bán đăng ký vào khung giờ đang diễn ra: áp giá Flash Sale
+      const q = e ? { ...p, flashSale: { price: e.price, total: e.total, stockLeft: Math.max(0, e.total - e.sold) } } : p;
+      // Người bán đã hạ giá thấp hơn giá Flash Sale: bỏ Flash Sale để không tăng giá ngược
+      return q.flashSale && q.flashSale.price >= listPrice(q.variants[0]) ? { ...q, flashSale: undefined } : q;
+    });
     const byId = new Map(all.map((p) => [p.id, p]));
-    return { all, products: all.filter((p) => !p.hidden), getProduct: (id) => byId.get(id) };
-  }, [productEdits, customProducts, userReviews]);
+    const shops = [...seedShops.map((x) => (shopEdits[x.id] ? { ...x, ...shopEdits[x.id] } : x)), ...customShops];
+    const shopById = new Map(shops.map((s) => [s.id, s]));
+    const shopOpen = (id: string) => {
+      const st = shopById.get(id)?.status;
+      return !st || st === 'active';
+    };
+    return {
+      all,
+      // Người mua chỉ thấy sản phẩm đang bán, đã được duyệt, của shop đang hoạt động
+      products: all.filter((p) => !p.hidden && !p.banned && (!p.review || p.review === 'approved') && shopOpen(p.shopId)),
+      getProduct: (id) => byId.get(id),
+      shops: shops.filter((x) => !x.status || x.status === 'active'),
+      getShop: (id) => shopById.get(id),
+      now,
+      vouchers: [...seedVouchers, ...shopVouchers],
+      deals: [...seedDeals.filter((d) => !removedDeals.includes(d.id)), ...customDeals],
+      questionsFor: (id) => [...(questions[id] ?? []), ...(seedQuestions[id] ?? [])],
+    };
+  }, [productEdits, customProducts, userReviews, customShops, shopVouchers, customDeals, removedDeals, questions, flashEntries, shopEdits, now]);
 
   const value = useMemo<Store>(
     () => ({
@@ -479,7 +1004,16 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     [state, catalog],
   );
 
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  // Chờ đọc xong dữ liệu đã lưu rồi mới hiện màn hình, để form và trạng thái đăng nhập không bị khởi tạo rỗng.
+  return <Ctx.Provider value={value}>{state.hydrated ? children : <Splash />}</Ctx.Provider>;
+}
+
+function Splash() {
+  return (
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg }}>
+      <ActivityIndicator color={colors.green700} />
+    </View>
+  );
 }
 
 export function useStore(): Store {

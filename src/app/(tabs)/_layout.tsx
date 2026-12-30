@@ -1,12 +1,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Tabs } from 'expo-router';
+import { Redirect, Tabs } from 'expo-router';
 import React from 'react';
 
 import { useStore } from '../../store/AppStore';
 import { colors, fonts } from '../../theme';
 
 export default function TabLayout() {
-  const { unreadCount } = useStore();
+  const { unreadCount, state } = useStore();
+  // Lần đầu mở app: xem màn hình giới thiệu
+  if (!state.onboarded) return <Redirect href="/onboarding" />;
   return (
     <Tabs
       screenOptions={{
@@ -14,7 +16,7 @@ export default function TabLayout() {
         tabBarActiveTintColor: colors.green700,
         tabBarInactiveTintColor: colors.ink3,
         tabBarLabelStyle: { fontFamily: fonts.medium, fontSize: 11 },
-        tabBarStyle: { backgroundColor: colors.white, borderTopColor: colors.line },
+        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.line },
       }}
     >
       <Tabs.Screen
@@ -43,7 +45,7 @@ export default function TabLayout() {
         options={{
           title: 'Thông báo',
           tabBarBadge: unreadCount > 0 ? unreadCount : undefined,
-          tabBarBadgeStyle: { backgroundColor: colors.honey, fontSize: 10 },
+          tabBarBadgeStyle: { backgroundColor: colors.fillHoney, fontSize: 10 },
           tabBarIcon: ({ color, focused }) => (
             <Ionicons name={focused ? 'notifications' : 'notifications-outline'} size={24} color={color as string} />
           ),

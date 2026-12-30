@@ -1,12 +1,12 @@
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Button } from '../components/ui';
 import { useStore } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+import { colors, fonts, themed } from '../theme';
 import { uid } from '../utils/format';
+import { goBack } from '../utils/nav';
 
 // Bản demo: đăng nhập bằng số điện thoại + mã OTP giả (123456).
 // Khi nối Supabase: dùng supabase.auth.signInWithOtp({ phone }) và verifyOtp.
@@ -28,7 +28,7 @@ export default function LoginScreen() {
   const verify = () => {
     if (otp !== '123456') return setError('Mã OTP không đúng.');
     dispatch({ type: 'login', user: { id: uid('U'), phone: phone.trim(), name: name.trim() || 'Khách hàng VHFresh' } });
-    router.back();
+    goBack();
   };
 
   return (
@@ -77,13 +77,15 @@ export default function LoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   wrap: { alignItems: 'center', padding: 24, paddingTop: 40 },
   logo: { width: 90, height: 90 },
   word: { width: 180, height: 42, marginTop: 8 },
   slogan: { fontFamily: fonts.serifItalic, fontSize: 15, color: colors.green600, marginTop: 4 },
-  input: { height: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 10, paddingHorizontal: 14, backgroundColor: colors.white, fontFamily: fonts.regular, fontSize: 15, color: colors.ink },
+  input: { height: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 10, paddingHorizontal: 14, backgroundColor: colors.surface, fontFamily: fonts.regular, fontSize: 15, color: colors.ink },
   error: { color: colors.red, fontFamily: fonts.regular, fontSize: 13 },
   hint: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink2, textAlign: 'center' },
   demo: { fontFamily: fonts.regular, fontSize: 12, color: colors.honey, textAlign: 'center' },
-});
+}),
+);

@@ -6,7 +6,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Button } from '../components/ui';
 import { paymentName } from '../data/payments';
 import type { PaymentMethod } from '../data/types';
-import { colors, fonts } from '../theme';
+import { colors, fonts, themed } from '../theme';
 import { vnd } from '../utils/format';
 
 export default function OrderSuccess() {
@@ -37,10 +37,12 @@ export default function OrderSuccess() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   wrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: colors.bg },
-  circle: { width: 100, height: 100, borderRadius: 50, backgroundColor: colors.green700, alignItems: 'center', justifyContent: 'center' },
+  circle: { width: 100, height: 100, borderRadius: 50, backgroundColor: colors.fill700, alignItems: 'center', justifyContent: 'center' },
   title: { fontFamily: fonts.serif, fontSize: 24, color: colors.green800, marginTop: 20 },
   sub: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink2, textAlign: 'center', marginTop: 10, lineHeight: 21 },
   slogan: { fontFamily: fonts.serifItalic, fontSize: 16, color: colors.green600, marginTop: 14 },
-});
+}),
+);

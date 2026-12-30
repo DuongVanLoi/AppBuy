@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Empty } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
-import { colors, fonts } from '../../theme';
+import { colors, fonts, themed } from '../../theme';
 import { formatDate } from '../../utils/format';
 
 const ICON = { order: 'cube-outline', promo: 'pricetag-outline', system: 'information-circle-outline', chat: 'chatbubble-outline' } as const;
@@ -38,7 +38,7 @@ export default function NotificationsScreen() {
               else if (n.kind === 'promo') router.push('/vouchers');
             }}
           >
-            <View style={[styles.icon, { backgroundColor: n.kind === 'promo' ? colors.honey : colors.green700 }]}>
+            <View style={[styles.icon, { backgroundColor: n.kind === 'promo' ? colors.fillHoney : colors.fill700 }]}>
               <Ionicons name={ICON[n.kind]} size={20} color={colors.white} />
             </View>
             <View style={{ flex: 1 }}>
@@ -54,14 +54,16 @@ export default function NotificationsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.white, paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 1, borderColor: colors.line },
+const styles = themed(() =>
+  StyleSheet.create({
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.surface, paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 1, borderColor: colors.line },
   title: { fontFamily: fonts.bold, fontSize: 18, color: colors.green800 },
   readAll: { fontFamily: fonts.medium, fontSize: 13, color: colors.green700 },
-  item: { flexDirection: 'row', gap: 12, padding: 14, backgroundColor: colors.white, borderBottomWidth: 1, borderColor: colors.line },
+  item: { flexDirection: 'row', gap: 12, padding: 14, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.line },
   icon: { width: 40, height: 40, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   itemTitle: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
   body: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2, marginTop: 2, lineHeight: 19 },
   time: { fontFamily: fonts.regular, fontSize: 11, color: colors.ink3, marginTop: 4 },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.honey, marginTop: 6 },
-});
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.fillHoney, marginTop: 6 },
+}),
+);

@@ -1,6 +1,5 @@
 // Trả lời tự động của shop trong bản demo (dữ liệu mẫu).
 // Khi có backend: tin nhắn đi qua server (Supabase Realtime) và người bán trả lời thật.
-import { getShop } from './catalog';
 
 const RULES: { keys: string[]; reply: (shopName: string) => string }[] = [
   {
@@ -45,15 +44,15 @@ const norm = (s: string) =>
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd');
 
-export function autoReply(shopId: string, text: string, context?: { productId?: string; orderId?: string; image?: string }): string {
-  const shopName = getShop(shopId)?.name.replace(' (demo)', '') ?? 'Shop';
+export function autoReply(shopName: string, text: string, context?: { productId?: string; orderId?: string; image?: string }): string {
   if (context?.image) return 'Dạ shop đã nhận được ảnh, bạn chờ shop kiểm tra một chút nhé ạ.';
   if (context?.orderId) return `Dạ shop đã nhận được thông tin đơn ${context.orderId}. Bạn cần hỗ trợ gì về đơn này ạ?`;
   if (context?.productId) return 'Dạ sản phẩm này bên em vẫn còn hàng ạ. Bạn cần tư vấn thêm về phân loại hay cách dùng không ạ?';
   const t = norm(text);
   const rule = RULES.find((r) => r.keys.some((k) => t.includes(k)));
-  if (rule) return rule.reply(shopName);
-  return `Dạ ${shopName} đã nhận được tin nhắn. Nhân viên sẽ phản hồi bạn trong ít phút ạ. Hotline hỗ trợ: 0936 658 231.`;
+  const name = shopName.replace(' (demo)', '');
+  if (rule) return rule.reply(name);
+  return `Dạ ${name} đã nhận được tin nhắn. Nhân viên sẽ phản hồi bạn trong ít phút ạ. Hotline hỗ trợ: 0936 658 231.`;
 }
 
 export const QUICK_QUESTIONS = [

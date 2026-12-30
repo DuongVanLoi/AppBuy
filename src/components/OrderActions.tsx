@@ -4,7 +4,7 @@ import { Alert, Platform, Pressable, StyleSheet, Text } from 'react-native';
 
 import type { Order } from '../data/types';
 import { useStore } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+import { colors, fonts, themed } from '../theme';
 
 function confirm(title: string, msg: string, onYes: () => void) {
   if (Platform.OS === 'web') {
@@ -38,21 +38,26 @@ export function OrderActions({ order }: { order: Order }) {
       return (
         <>
           <SmallBtn title="Liên hệ Shop" onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId: order.shopId, orderId: order.id } })} />
-          <SmallBtn
-            title="Hủy đơn"
-            onPress={() => confirm('Hủy đơn hàng', 'Bạn chắc chắn muốn hủy đơn này?', () => dispatch({ type: 'orders/status', id: order.id, status: 'cancelled' }))}
-          />
+          <SmallBtn title="Hủy đơn" onPress={() => router.push({ pathname: '/cancel/[orderId]', params: { orderId: order.id } })} />
         </>
       );
     case 'packing':
-      return <SmallBtn title="Liên hệ Shop" onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId: order.shopId, orderId: order.id } })} />;
+      return (
+        <>
+          <SmallBtn title="Liên hệ Shop" onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId: order.shopId, orderId: order.id } })} />
+          <SmallBtn title="Hủy đơn" onPress={() => router.push({ pathname: '/cancel/[orderId]', params: { orderId: order.id } })} />
+        </>
+      );
     case 'shipping':
       return (
+        <>
+        <SmallBtn title="Theo dõi đơn" onPress={() => router.push({ pathname: '/tracking/[orderId]', params: { orderId: order.id } })} />
         <SmallBtn
           primary
           title="Đã nhận được hàng"
           onPress={() => confirm('Xác nhận', 'Bạn đã nhận được hàng và hài lòng với sản phẩm?', () => dispatch({ type: 'orders/status', id: order.id, status: 'delivered' }))}
         />
+        </>
       );
     case 'delivered':
       return (
@@ -79,8 +84,10 @@ export function SmallBtn({ title, onPress, primary }: { title: string; onPress: 
   );
 }
 
-const styles = StyleSheet.create({
-  btn: { borderWidth: 1, borderColor: colors.line, borderRadius: 4, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: colors.white },
-  primary: { backgroundColor: colors.green700, borderColor: colors.green700 },
+const styles = themed(() =>
+  StyleSheet.create({
+  btn: { borderWidth: 1, borderColor: colors.line, borderRadius: 4, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: colors.surface },
+  primary: { backgroundColor: colors.fill700, borderColor: colors.green700 },
   text: { fontFamily: fonts.medium, fontSize: 13, color: colors.ink },
-});
+}),
+);

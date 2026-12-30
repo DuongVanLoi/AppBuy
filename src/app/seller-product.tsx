@@ -1,16 +1,17 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
 import { Button } from '../components/ui';
-import { categories, getShop } from '../data/catalog';
+import { categories } from '../data/catalog';
 import type { Product } from '../data/types';
 import { useStore } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+import { colors, fonts, themed } from '../theme';
 import { uid } from '../utils/format';
-import { pickImage } from '../utils/media';
+import { pickImage, pickVideo } from '../utils/media';
+import { goBack } from '../utils/nav';
 
 type VariantDraft = { id: string; name: string; price: string; originalPrice: string; stock: string };
 
@@ -30,6 +31,7 @@ const num = (s: string) => Number(s.replace(/[^\d]/g, ''));
 export default function SellerProductForm() {
   const { shopId, id } = useLocalSearchParams<{ shopId: string; id?: string }>();
   const { dispatch, catalog } = useStore();
+  const { getShop } = catalog;
   const existing = id ? catalog.getProduct(id) : undefined;
   const shop = getShop(existing?.shopId ?? shopId);
 
@@ -37,6 +39,7 @@ export default function SellerProductForm() {
   const [categoryId, setCategoryId] = useState(existing?.categoryId ?? categories[0].id);
   const [description, setDescription] = useState(existing?.description ?? '');
   const [images, setImages] = useState<string[]>(existing?.images ?? []);
+  const [video, setVideo] = useState<string | undefined>(existing?.video);
   const [variants, setVariants] = useState<VariantDraft[]>(toDraft(existing));
   const [freeship, setFreeship] = useState(existing?.tags?.includes('freeship') ?? false);
   const [error, setError] = useState('');
@@ -73,6 +76,7 @@ export default function SellerProductForm() {
       categoryId,
       description: description.trim(),
       images,
+      video,
       tags: [...tags],
       variants: variants.map((v, i) => ({
         id: v.id || `v${i + 1}`,
@@ -83,7 +87,7 @@ export default function SellerProductForm() {
       })),
     };
     dispatch({ type: 'product/upsert', product });
-    router.back();
+    goBack('/seller');
   };
 
   return (
@@ -112,6 +116,22 @@ export default function SellerProductForm() {
               </Pressable>
             ) : null}
           </ScrollView>
+        </View>
+
+        <View style={[styles.block, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+          <Ionicons name="videocam-outline" size={22} color={colors.green700} />
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.label, { marginTop: 0 }]}>Video sản phẩm</Text>
+            <Text style={styles.hint}>{video ? 'Đã có video – hiện ở đầu bộ ảnh' : 'Không bắt buộc · tối đa 60 giây'}</Text>
+          </View>
+          {video ? (
+            <Pressable onPress={() => setVideo(undefined)} hitSlop={8}>
+              <Text style={[styles.hint, { color: colors.red }]}>Xóa</Text>
+            </Pressable>
+          ) : null}
+          <Pressable onPress={async () => setVideo((await pickVideo()) ?? video)} hitSlop={8}>
+            <Text style={[styles.hint, { color: colors.green700, fontFamily: fonts.semibold }]}>{video ? 'Đổi' : 'Chọn video'}</Text>
+          </Pressable>
         </View>
 
         <View style={styles.block}>
@@ -181,11 +201,13 @@ export default function SellerProductForm() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   shop: { fontFamily: fonts.medium, fontSize: 13, color: colors.ink3, padding: 12 },
-  block: { backgroundColor: colors.white, padding: 12, marginBottom: 10, gap: 6 },
+  block: { backgroundColor: colors.surface, padding: 12, marginBottom: 10, gap: 6 },
+  hint: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3 },
   label: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink, marginTop: 6 },
-  input: { borderWidth: 1, borderColor: colors.line, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 10, fontFamily: fonts.regular, fontSize: 14, color: colors.ink, backgroundColor: colors.white },
+  input: { borderWidth: 1, borderColor: colors.line, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 10, fontFamily: fonts.regular, fontSize: 14, color: colors.ink, backgroundColor: colors.surface },
   img: { width: 84, height: 84, borderRadius: 8 },
   imgRemove: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 10, padding: 2 },
   cover: { position: 'absolute', bottom: 0, left: 0, right: 0, textAlign: 'center', backgroundColor: 'rgba(37,106,52,0.85)', color: colors.white, fontSize: 10, fontFamily: fonts.medium, borderBottomLeftRadius: 8, borderBottomRightRadius: 8 },
@@ -197,4 +219,5 @@ const styles = StyleSheet.create({
   chipText: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink2 },
   variant: { gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.line },
   error: { color: colors.red, fontFamily: fonts.regular, fontSize: 13, paddingHorizontal: 12 },
-});
+}),
+);

@@ -6,11 +6,11 @@ import { FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleS
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ChatBubble } from '../../components/ChatBubble';
-import { getShop, minPrice } from '../../data/catalog';
+import { minPrice } from '../../data/catalog';
 import { autoReply, QUICK_QUESTIONS, SELLER_QUICK_REPLIES } from '../../data/chatbot';
 import type { ChatMessage } from '../../data/types';
 import { useStore } from '../../store/AppStore';
-import { colors, fonts } from '../../theme';
+import { colors, fonts, themed } from '../../theme';
 import { uid, vnd } from '../../utils/format';
 import { pickImage } from '../../utils/media';
 
@@ -27,8 +27,8 @@ export default function ChatScreen() {
   const { shopId } = params;
   const asSeller = params.as === 'seller';
   const insets = useSafeAreaInsets();
-  const shop = getShop(shopId);
   const { state, dispatch, catalog } = useStore();
+  const shop = catalog.getShop(shopId);
   const messages = state.chats[shopId] ?? [];
   const [text, setText] = useState('');
   const [typing, setTyping] = useState(false);
@@ -65,7 +65,7 @@ export default function ChatScreen() {
       setTyping(true);
       replyTimer.current = setTimeout(() => {
         setTyping(false);
-        dispatch({ type: 'chat/send', shopId, message: makeMessage('shop', { text: autoReply(shopId, extra.text ?? '', extra) }) });
+        dispatch({ type: 'chat/send', shopId, message: makeMessage('shop', { text: autoReply(shop?.name ?? 'Shop', extra.text ?? '', extra) }) });
       }, 1500);
     }
   };
@@ -190,23 +190,25 @@ export default function ChatScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   sellerBar: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.honey50, paddingHorizontal: 12, paddingVertical: 6 },
   sellerBarText: { fontFamily: fonts.medium, fontSize: 12, color: colors.honey },
   notice: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3, textAlign: 'center', backgroundColor: colors.honey50, padding: 10, borderRadius: 8, marginBottom: 4 },
-  typing: { alignSelf: 'flex-start', backgroundColor: colors.white, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, marginTop: 10 },
+  typing: { alignSelf: 'flex-start', backgroundColor: colors.surface, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, marginTop: 10 },
   typingText: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3, fontStyle: 'italic' },
-  attach: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.white, padding: 10, borderTopWidth: 1, borderColor: colors.line },
+  attach: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.surface, padding: 10, borderTopWidth: 1, borderColor: colors.line },
   attachImg: { width: 44, height: 44, borderRadius: 6 },
   attachLabel: { fontFamily: fonts.regular, fontSize: 11, color: colors.ink3 },
   attachTitle: { fontFamily: fonts.medium, fontSize: 13, color: colors.ink },
   attachPrice: { fontFamily: fonts.bold, fontSize: 12, color: colors.honey },
-  attachSend: { backgroundColor: colors.green700, borderRadius: 6, paddingHorizontal: 12, paddingVertical: 6 },
+  attachSend: { backgroundColor: colors.fill700, borderRadius: 6, paddingHorizontal: 12, paddingVertical: 6 },
   attachSendText: { color: colors.white, fontFamily: fonts.semibold, fontSize: 13 },
   quick: { gap: 6, paddingHorizontal: 12, paddingVertical: 8 },
-  quickChip: { borderWidth: 1, borderColor: colors.green600, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: colors.white },
+  quickChip: { borderWidth: 1, borderColor: colors.green600, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: colors.surface },
   quickText: { fontFamily: fonts.regular, fontSize: 12, color: colors.green700 },
-  inputBar: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.white, paddingHorizontal: 12, paddingTop: 8, borderTopWidth: 1, borderColor: colors.line },
+  inputBar: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.surface, paddingHorizontal: 12, paddingTop: 8, borderTopWidth: 1, borderColor: colors.line },
   input: { flex: 1, height: 40, borderRadius: 20, backgroundColor: colors.cream, paddingHorizontal: 14, fontFamily: fonts.regular, color: colors.ink },
   send: { padding: 6 },
-});
+}),
+);

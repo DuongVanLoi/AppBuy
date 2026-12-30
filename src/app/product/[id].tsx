@@ -6,11 +6,13 @@ import { Animated, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDime
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ProductCard } from '../../components/ProductCard';
+import { ProductQA } from '../../components/ProductQA';
+import { ProductVideo } from '../../components/ProductVideo';
 import { CartButton, Countdown, Empty, flashSaleEnd, Price, Stars, Tag } from '../../components/ui';
 import { SheetMode, VariantSheet } from '../../components/VariantSheet';
-import { FREESHIP_THRESHOLD, getShop, minOriginal, minPrice, unitPrice, vouchers } from '../../data/catalog';
-import { useStore } from '../../store/AppStore';
-import { colors, fonts, radius } from '../../theme';
+import { FREESHIP_THRESHOLD, minOriginal, minPrice, unitPrice } from '../../data/catalog';
+import { SUBSCRIPTION_DISCOUNT, useStore } from '../../store/AppStore';
+import { colors, fonts, radius, themed } from '../../theme';
 import { compact, discountPercent, formatDate, vnd } from '../../utils/format';
 
 export default function ProductScreen() {
@@ -18,6 +20,8 @@ export default function ProductScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { state, dispatch, cartCount, catalog } = useStore();
+  const watching = state.priceWatch.some((w) => w.productId === id);
+  const { getShop, vouchers, deals } = catalog;
   const product = catalog.getProduct(id);
   const products = catalog.products;
   const [sheet, setSheet] = useState<SheetMode>(null);
@@ -46,6 +50,8 @@ export default function ProductScreen() {
   const off = discountPercent(price, original);
   const liked = state.favorites.includes(product.id);
   const shopVouchers = vouchers.filter((v) => v.shopId === product.shopId);
+  const shopDeals = deals.filter((d) => d.shopId === product.shopId).sort((a, b) => a.minQty - b.minQty);
+  const pages = (product.video ? 1 : 0) + product.images.length;
   const similar = products.filter((p) => p.categoryId === product.categoryId && p.id !== product.id).slice(0, 6);
   const cardW = (width - 30) / 2;
   const shopProductCount = products.filter((p) => p.shopId === shop.id).length;
@@ -84,13 +90,14 @@ export default function ProductScreen() {
             showsHorizontalScrollIndicator={false}
             onMomentumScrollEnd={(e) => setImgIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
           >
+            {product.video ? <ProductVideo uri={product.video} size={width} /> : null}
             {product.images.map((src) => (
               <Image key={src} source={src} style={{ width, height: width }} contentFit="cover" />
             ))}
           </ScrollView>
           <View style={styles.imgCount}>
             <Text style={styles.imgCountText}>
-              {imgIndex + 1}/{product.images.length}
+              {product.video && imgIndex === 0 ? '▶ Video' : `${imgIndex + 1}/${pages}`}
             </Text>
           </View>
         </View>
@@ -143,6 +150,40 @@ export default function ProductScreen() {
             <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
           </Pressable>
         ) : null}
+
+        {/* Combo mua nhiều */}
+        {shopDeals.length ? (
+          <Pressable style={[styles.card, styles.lineRow]} onPress={() => router.push({ pathname: '/shop/[id]', params: { id: product.shopId } })}>
+            <Text style={styles.lineLabel}>Mua nhiều giảm</Text>
+            <View style={{ flexDirection: 'row', gap: 6, flex: 1, flexWrap: 'wrap' }}>
+              {shopDeals.map((d) => (
+                <Tag key={d.id} tone="honey" text={`Mua ${d.minQty} giảm ${d.percent}%`} />
+              ))}
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
+          </Pressable>
+        ) : null}
+
+        {/* Mua định kỳ + báo giảm giá */}
+        <View style={[styles.card, { gap: 0, paddingVertical: 0 }]}>
+          <Pressable style={styles.lineRow} onPress={() => router.push({ pathname: '/subscribe/[productId]', params: { productId: product.id } })}>
+            <Text style={styles.lineLabel}>Mua định kỳ</Text>
+            <Text style={styles.lineValue} numberOfLines={1}>
+              <Ionicons name="repeat" size={14} color={colors.green700} /> Tự giao lại mỗi tuần / tháng, giảm thêm {SUBSCRIPTION_DISCOUNT}%
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
+          </Pressable>
+          <Pressable
+            style={[styles.lineRow, { borderTopWidth: 1, borderColor: colors.line }]}
+            onPress={() => dispatch({ type: 'watch/toggle', productId: product.id })}
+          >
+            <Text style={styles.lineLabel}>Báo giảm giá</Text>
+            <Text style={styles.lineValue} numberOfLines={1}>
+              {watching ? 'Đang theo dõi · sẽ báo khi giảm giá hoặc có hàng lại' : 'Nhận thông báo khi sản phẩm giảm giá'}
+            </Text>
+            <Ionicons name={watching ? 'notifications' : 'notifications-outline'} size={18} color={watching ? colors.honey : colors.ink3} />
+          </Pressable>
+        </View>
 
         {/* Phân loại + vận chuyển */}
         <View style={[styles.card, { gap: 0, paddingVertical: 0 }]}>
@@ -241,6 +282,8 @@ export default function ProductScreen() {
           ) : null}
         </View>
 
+        <ProductQA productId={product.id} />
+
         {/* Tương tự */}
         {similar.length ? (
           <View style={{ marginTop: 10 }}>
@@ -269,6 +312,16 @@ export default function ProductScreen() {
             }
           >
             <Ionicons name="share-social-outline" size={20} color={colors.white} />
+          </Pressable>
+          <Pressable
+            style={styles.roundBtn}
+            onPress={() => router.push({ pathname: '/qr', params: { target: 'product', id: product.id } })}
+            accessibilityLabel="Mã QR của sản phẩm"
+          >
+            <Ionicons name="qr-code-outline" size={18} color={colors.white} />
+          </Pressable>
+          <Pressable style={styles.roundBtn} onPress={() => router.push({ pathname: '/report', params: { target: 'product', id: product.id } })}>
+            <Ionicons name="flag-outline" size={18} color={colors.white} />
           </Pressable>
           <View style={styles.roundBtn}>
             <CartButton count={cartCount} color={colors.white} />
@@ -319,15 +372,16 @@ function useToast() {
   return { show, node };
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   imgCount: { position: 'absolute', right: 12, bottom: 12, backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 },
   imgCountText: { color: colors.white, fontFamily: fonts.medium, fontSize: 12 },
-  flashBar: { backgroundColor: colors.honey, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 8 },
+  flashBar: { backgroundColor: colors.fillHoney, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 8 },
   flashText: { color: colors.white, fontFamily: fonts.bold, fontSize: 15, fontStyle: 'italic' },
-  card: { backgroundColor: colors.white, marginTop: 8, padding: 12, gap: 6 },
+  card: { backgroundColor: colors.surface, marginTop: 8, padding: 12, gap: 6 },
   range: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3 },
   name: { fontFamily: fonts.medium, fontSize: 16, color: colors.ink, lineHeight: 22 },
-  mall: { backgroundColor: colors.green700, color: colors.white, fontFamily: fonts.bold, fontSize: 11 },
+  mall: { backgroundColor: colors.fill700, color: colors.white, fontFamily: fonts.bold, fontSize: 11 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   meta: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3 },
   lineRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12 },
@@ -341,7 +395,7 @@ const styles = StyleSheet.create({
   desc: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink2, lineHeight: 21 },
   more: { color: colors.green700, fontFamily: fonts.medium, fontSize: 13, textAlign: 'center', paddingTop: 6 },
   review: { borderTopWidth: 1, borderColor: colors.line, paddingTop: 10, marginTop: 6, gap: 4 },
-  avatar: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.green500, alignItems: 'center', justifyContent: 'center' },
+  avatar: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.fill500, alignItems: 'center', justifyContent: 'center' },
   reviewUser: { fontFamily: fonts.medium, fontSize: 13, color: colors.ink },
   reviewText: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink, lineHeight: 20 },
   reviewImg: { width: 72, height: 72, borderRadius: 6 },
@@ -349,13 +403,13 @@ const styles = StyleSheet.create({
   sellerReplyLabel: { fontFamily: fonts.semibold, fontSize: 12, color: colors.green800, marginBottom: 2 },
   topBar: { position: 'absolute', left: 12, right: 12, flexDirection: 'row', justifyContent: 'space-between' },
   roundBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center' },
-  bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', backgroundColor: colors.white, borderTopWidth: 1, borderColor: colors.line },
+  bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.line },
   bottomIcon: { width: 86, alignItems: 'center', justifyContent: 'center', paddingVertical: 8, backgroundColor: colors.green50 },
   bottomIconText: { fontFamily: fonts.regular, fontSize: 10, color: colors.green800, marginTop: 2 },
   divider: { width: 1, backgroundColor: colors.line },
-  buyNow: { flex: 1, backgroundColor: colors.green700, alignItems: 'center', justifyContent: 'center', minHeight: 56 },
+  buyNow: { flex: 1, backgroundColor: colors.fill700, alignItems: 'center', justifyContent: 'center', minHeight: 56 },
   buyNowText: { color: colors.white, fontFamily: fonts.bold, fontSize: 15 },
-  buyNowSub: { color: colors.green100, fontFamily: fonts.regular, fontSize: 11 },
+  buyNowSub: { color: colors.onFill, fontFamily: fonts.regular, fontSize: 11 },
   toast: {
     position: 'absolute',
     alignSelf: 'center',
@@ -368,4 +422,5 @@ const styles = StyleSheet.create({
     minWidth: 180,
   },
   toastText: { color: colors.white, fontFamily: fonts.medium, fontSize: 14 },
-});
+}),
+);

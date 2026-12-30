@@ -7,7 +7,7 @@ import { OrderCard, STATUS_LABEL } from '../components/OrderCard';
 import { Empty } from '../components/ui';
 import type { OrderStatus } from '../data/types';
 import { useStore } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+import { colors, fonts, themed } from '../theme';
 
 const TABS: (OrderStatus | 'all')[] = ['all', 'pending', 'packing', 'shipping', 'delivered', 'returned', 'cancelled'];
 
@@ -19,7 +19,7 @@ export default function OrdersScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ backgroundColor: colors.white }}>
+      <View style={{ backgroundColor: colors.surface }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           {TABS.map((t) => {
             const n = t === 'all' ? 0 : state.orders.filter((o) => o.status === t).length;
@@ -47,8 +47,10 @@ export default function OrdersScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   tab: { paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 2, borderColor: 'transparent' },
   tabActive: { borderColor: colors.green700 },
   tabText: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink },
-});
+}),
+);

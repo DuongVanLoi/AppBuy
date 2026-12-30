@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Badge, CartButton, Row } from '../../components/ui';
 import type { OrderStatus } from '../../data/types';
 import { useStore } from '../../store/AppStore';
-import { colors, fonts } from '../../theme';
+import { colors, fonts, themed } from '../../theme';
 
 const ORDER_SHORTCUTS: { status: OrderStatus; label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }[] = [
   { status: 'pending', label: 'Chờ xác nhận', icon: 'wallet-outline' },
@@ -33,20 +33,22 @@ export default function AccountScreen() {
           <CartButton count={cartCount} color={colors.white} />
         </View>
         <View style={styles.userRow}>
-          <View style={styles.avatar}>
-            {user ? (
+          <Pressable style={styles.avatar} onPress={() => router.push(user ? '/profile' : '/login')}>
+            {user?.avatar ? (
+              <Image source={user.avatar} style={{ width: 60, height: 60, borderRadius: 30 }} />
+            ) : user ? (
               <Text style={styles.avatarText}>{user.name.charAt(0).toUpperCase()}</Text>
             ) : (
               <Image source={require('../../../assets/brand/logo-mark.png')} style={{ width: 44, height: 44 }} />
             )}
-          </View>
+          </Pressable>
           {user ? (
-            <View style={{ flex: 1 }}>
+            <Pressable style={{ flex: 1 }} onPress={() => router.push('/profile')}>
               <Text style={styles.name}>{user.name}</Text>
               <Text style={styles.sub}>
-                {user.phone} · {state.followedShops.length} đang theo dõi
+                {user.phone} · Sửa hồ sơ ›
               </Text>
-            </View>
+            </Pressable>
           ) : (
             <View style={{ flex: 1, flexDirection: 'row', gap: 8 }}>
               <Pressable style={styles.loginBtn} onPress={() => router.push('/login')}>
@@ -82,8 +84,13 @@ export default function AccountScreen() {
       </View>
 
       <View style={styles.block}>
+        <Row icon="wallet-outline" label="Ví VHFresh Pay" value={state.wallet.toLocaleString('vi-VN') + 'đ'} onPress={() => router.push('/wallet')} />
         <Row icon="logo-bitcoin" label="VHFresh Xu · Điểm danh" value={`${state.coins.toLocaleString('vi-VN')} Xu`} onPress={() => router.push('/coins')} />
         <Row icon="heart-outline" label="Đã thích" value={String(state.favorites.length)} onPress={() => router.push('/favorites')} />
+        <Row icon="storefront-outline" label="Shop đang theo dõi" value={String(state.followedShops.length)} onPress={() => router.push('/following')} />
+        <Row icon="repeat" label="Mua định kỳ" value={String(state.subscriptions.length)} onPress={() => router.push('/subscriptions')} />
+        <Row icon="notifications-outline" label="Theo dõi giá" value={String(state.priceWatch.length)} onPress={() => router.push('/price-watch')} />
+        <Row icon="gift-outline" label="Mời bạn bè nhận Xu" onPress={() => router.push('/referral')} />
         <Row icon="time-outline" label="Đã xem gần đây" value={String(state.recentlyViewed.length)} onPress={() => router.push('/recent')} />
         <Row icon="ticket-outline" label="Kho voucher" value={String(state.savedVouchers.length)} onPress={() => router.push('/vouchers')} />
         <Row icon="location-outline" label="Địa chỉ nhận hàng" onPress={() => router.push(state.user ? '/addresses' : '/login')} />
@@ -91,6 +98,13 @@ export default function AccountScreen() {
       </View>
 
       <View style={styles.block}>
+        <Row
+          icon="moon-outline"
+          label="Giao diện"
+          value={{ system: 'Theo máy', light: 'Sáng', dark: 'Tối' }[state.themeMode]}
+          onPress={() => router.push('/appearance')}
+        />
+        <Row icon="shield-checkmark-outline" label="Quản trị sàn (demo)" onPress={() => router.push('/admin')} />
         <Row icon="call-outline" label="Hotline 0936 658 231" onPress={() => Linking.openURL('tel:0936658231')} />
         <Row icon="globe-outline" label="Website vhfresh.com.vn" onPress={() => Linking.openURL('https://vhfresh.com.vn')} />
         {user ? <Row icon="log-out-outline" label="Đăng xuất" danger onPress={() => dispatch({ type: 'logout' })} /> : null}
@@ -100,23 +114,25 @@ export default function AccountScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  hero: { backgroundColor: colors.green700, paddingHorizontal: 16, paddingBottom: 20 },
+const styles = themed(() =>
+  StyleSheet.create({
+  hero: { backgroundColor: colors.fill700, paddingHorizontal: 16, paddingBottom: 20 },
   heroTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   sellerBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.green50, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   sellerText: { fontFamily: fonts.medium, fontSize: 12, color: colors.green800 },
   userRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 14 },
-  avatar: { width: 64, height: 64, borderRadius: 32, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.green100 },
+  avatar: { width: 64, height: 64, borderRadius: 32, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.green100 },
   avatarText: { fontFamily: fonts.bold, fontSize: 26, color: colors.green700 },
   name: { fontFamily: fonts.bold, fontSize: 18, color: colors.white },
-  sub: { fontFamily: fonts.regular, fontSize: 12, color: colors.green100, marginTop: 2 },
-  loginBtn: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.white, borderRadius: 4, paddingHorizontal: 14, paddingVertical: 8 },
+  sub: { fontFamily: fonts.regular, fontSize: 12, color: colors.onFill, marginTop: 2 },
+  loginBtn: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.white, borderRadius: 4, paddingHorizontal: 14, paddingVertical: 8 },
   loginText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.green700 },
-  block: { backgroundColor: colors.white, marginTop: 10 },
+  block: { backgroundColor: colors.surface, marginTop: 10 },
   blockHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, borderBottomWidth: 1, borderColor: colors.line },
   blockTitle: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink },
   blockMore: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3 },
   shortcut: { flex: 1, alignItems: 'center', gap: 6 },
   shortcutText: { fontFamily: fonts.regular, fontSize: 11, color: colors.ink2 },
   version: { textAlign: 'center', fontFamily: fonts.regular, fontSize: 12, color: colors.ink3, marginTop: 18 },
-});
+}),
+);

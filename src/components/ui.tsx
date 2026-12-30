@@ -3,8 +3,9 @@ import { router } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
 
-import { colors, fonts, radius } from '../theme';
+import { colors, fonts, radius, themed } from '../theme';
 import { vnd } from '../utils/format';
+import { currentSlotEnd } from '../utils/flash';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -44,12 +45,20 @@ export function Button({
   );
 }
 
-const btnVariants: Record<string, { box: ViewStyle; text: TextStyle }> = {
-  primary: { box: { backgroundColor: colors.green700 }, text: { color: colors.white } },
-  honey: { box: { backgroundColor: colors.honey }, text: { color: colors.white } },
-  outline: { box: { borderWidth: 1, borderColor: colors.green700, backgroundColor: colors.white }, text: { color: colors.green700 } },
+const btnVariants = themed((): Record<string, { box: ViewStyle; text: TextStyle }> => ({
+  primary: { box: { backgroundColor: colors.fill700 }, text: { color: colors.white } },
+  honey: { box: { backgroundColor: colors.fillHoney }, text: { color: colors.white } },
+  outline: { box: { borderWidth: 1, borderColor: colors.green700, backgroundColor: colors.surface }, text: { color: colors.green700 } },
   ghost: { box: { backgroundColor: colors.green50 }, text: { color: colors.green800 } },
-};
+}));
+
+export function SmallLink({ title, onPress }: { title: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} hitSlop={6}>
+      <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: colors.green700, marginTop: 6 }}>{title}</Text>
+    </Pressable>
+  );
+}
 
 export function Price({ value, original, size = 15, color = colors.honey }: { value: number; original?: number; size?: number; color?: string }) {
   return (
@@ -81,10 +90,10 @@ export function Stars({ value, size = 12 }: { value: number; size?: number }) {
 
 export function Tag({ text, tone = 'green' }: { text: string; tone?: 'green' | 'honey' | 'red' | 'outline' }) {
   const t = {
-    green: { bg: colors.green700, fg: colors.white, bd: colors.green700 },
+    green: { bg: colors.fill700, fg: colors.white, bd: colors.green700 },
     honey: { bg: colors.honey50, fg: colors.honey, bd: colors.honey },
-    red: { bg: colors.red, fg: colors.white, bd: colors.red },
-    outline: { bg: colors.white, fg: colors.green700, bd: colors.green600 },
+    red: { bg: colors.fillRed, fg: colors.white, bd: colors.red },
+    outline: { bg: colors.surface, fg: colors.green700, bd: colors.green600 },
   }[tone];
   return (
     <View style={{ backgroundColor: t.bg, borderColor: t.bd, borderWidth: 1, borderRadius: 3, paddingHorizontal: 4, paddingVertical: 1 }}>
@@ -142,11 +151,9 @@ export function Countdown({ endsAt, compact }: { endsAt: number; compact?: boole
 }
 
 /** Flash sale kết thúc vào cuối mỗi khung 3 giờ. */
+/** Lúc khung giờ Flash Sale hiện tại kết thúc. */
 export function flashSaleEnd(): number {
-  const d = new Date();
-  const slot = Math.floor(d.getHours() / 3) * 3 + 3;
-  d.setHours(slot, 0, 0, 0);
-  return d.getTime();
+  return currentSlotEnd(Date.now());
 }
 
 export function Empty({ icon, title, subtitle, action }: { icon: IconName; title: string; subtitle?: string; action?: { title: string; onPress: () => void } }) {
@@ -216,7 +223,8 @@ export function Badge({ count, style }: { count: number; style?: ViewStyle }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   btn: {
     height: 46,
     borderRadius: radius.sm,
@@ -226,7 +234,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   btnText: { fontFamily: fonts.semibold, fontSize: 15 },
-  stepper: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: colors.line, borderRadius: 6, backgroundColor: colors.white },
+  stepper: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: colors.line, borderRadius: 6, backgroundColor: colors.surface },
   stepBtn: { width: 30, height: 28, alignItems: 'center', justifyContent: 'center' },
   stepValue: {
     minWidth: 34,
@@ -238,23 +246,23 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
     lineHeight: 28,
   },
-  cdBox: { backgroundColor: colors.ink, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1 },
+  cdBox: { backgroundColor: colors.fillInk, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1 },
   cdText: { color: colors.white, fontFamily: fonts.bold, fontSize: 12 },
   empty: { alignItems: 'center', paddingVertical: 60, paddingHorizontal: 32 },
   emptyIcon: { width: 96, height: 96, borderRadius: 48, backgroundColor: colors.green50, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
   emptyTitle: { fontFamily: fonts.semibold, fontSize: 16, color: colors.ink, textAlign: 'center' },
   emptySub: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink3, textAlign: 'center', marginTop: 6 },
-  section: { backgroundColor: colors.white, marginTop: 10, paddingVertical: 12 },
+  section: { backgroundColor: colors.surface, marginTop: 10, paddingVertical: 12 },
   sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, marginBottom: 10 },
   sectionTitle: { fontFamily: fonts.bold, fontSize: 16, color: colors.green800 },
-  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14, backgroundColor: colors.white },
+  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14, backgroundColor: colors.surface },
   rowLabel: { flex: 1, fontFamily: fonts.regular, fontSize: 14, color: colors.ink },
   rowValue: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink3, marginRight: 6 },
   badge: {
     position: 'absolute',
     top: -2,
     right: -4,
-    backgroundColor: colors.honey,
+    backgroundColor: colors.fillHoney,
     borderRadius: 10,
     minWidth: 18,
     height: 18,
@@ -262,7 +270,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
-    borderColor: colors.white,
+    borderColor: colors.surface,
   },
   badgeText: { color: colors.white, fontSize: 10, fontFamily: fonts.bold },
-});
+}),
+);

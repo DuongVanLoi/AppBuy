@@ -8,7 +8,7 @@ import { SearchHeader } from '../../components/HomeHeader';
 import { Price } from '../../components/ui';
 import { categories, minPrice } from '../../data/catalog';
 import { useCatalog } from '../../store/AppStore';
-import { colors, fonts } from '../../theme';
+import { colors, fonts, themed } from '../../theme';
 
 export default function CategoriesScreen() {
   const { products } = useCatalog();
@@ -51,17 +51,19 @@ export default function CategoriesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   side: { width: 92, flexGrow: 0, backgroundColor: colors.cream2 },
   sideItem: { alignItems: 'center', paddingVertical: 14, paddingHorizontal: 4, gap: 4, borderLeftWidth: 3, borderColor: 'transparent' },
-  sideActive: { backgroundColor: colors.white, borderColor: colors.green700 },
+  sideActive: { backgroundColor: colors.surface, borderColor: colors.green700 },
   sideText: { fontFamily: fonts.regular, fontSize: 11, color: colors.ink2, textAlign: 'center' },
   head: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   headText: { fontFamily: fonts.bold, fontSize: 15, color: colors.green800 },
   all: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3 },
   empty: { fontFamily: fonts.regular, color: colors.ink3, textAlign: 'center', marginTop: 30 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  cell: { width: '47%', backgroundColor: colors.white, borderRadius: 8, padding: 6, gap: 4 },
+  cell: { width: '47%', backgroundColor: colors.surface, borderRadius: 8, padding: 6, gap: 4 },
   img: { width: '100%', aspectRatio: 1, borderRadius: 6 },
   name: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink, minHeight: 32 },
-});
+}),
+);

@@ -5,7 +5,8 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Empty, Tag } from '../components/ui';
 import { useStore } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+import { colors, fonts, themed } from '../theme';
+import { goBack } from '../utils/nav';
 
 export default function AddressesScreen() {
   const { pick } = useLocalSearchParams<{ pick?: string }>();
@@ -24,7 +25,7 @@ export default function AddressesScreen() {
             onPress={() => {
               if (pick) {
                 dispatch({ type: 'address/upsert', address: { ...a, isDefault: true } });
-                router.back();
+                goBack();
               } else {
                 router.push({ pathname: '/address-form', params: { id: a.id } });
               }
@@ -37,7 +38,7 @@ export default function AddressesScreen() {
               </Text>
               <Text style={styles.text}>{a.detail}</Text>
               <Text style={styles.text}>
-                {a.ward}, {a.district}, {a.province}
+                {[a.ward, a.district, a.province].filter(Boolean).join(', ')}
               </Text>
               {a.isDefault ? (
                 <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>
@@ -58,11 +59,13 @@ export default function AddressesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  card: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, backgroundColor: colors.white, padding: 14, borderBottomWidth: 1, borderColor: colors.line },
+const styles = themed(() =>
+  StyleSheet.create({
+  card: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, backgroundColor: colors.surface, padding: 14, borderBottomWidth: 1, borderColor: colors.line },
   name: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
   phone: { fontFamily: fonts.regular, color: colors.ink3 },
   text: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2 },
   edit: { fontFamily: fonts.medium, color: colors.green700 },
-  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 12, paddingBottom: 28, backgroundColor: colors.white },
-});
+  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 12, paddingBottom: 28, backgroundColor: colors.surface },
+}),
+);

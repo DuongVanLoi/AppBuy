@@ -1,15 +1,16 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { router } from 'expo-router';
 import React from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { SmallLink } from '../components/ui';
 import { useStore } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+import { colors, fonts, themed } from '../theme';
+import { dayKey } from '../utils/day';
 import { formatDate } from '../utils/format';
 
 // Điểm danh 7 ngày liên tiếp: ngày 7 nhận nhiều xu nhất. 1 xu = 1đ khi thanh toán.
 const REWARDS = [100, 100, 200, 100, 100, 200, 500];
-
-const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 /** Số ngày điểm danh liên tiếp tính đến hôm qua (chưa tính hôm nay). */
 function streakBefore(today: Date, checkins: string[]): number {
@@ -80,6 +81,7 @@ export default function CoinsScreen() {
             <Text style={styles.title}>Cách nhận thêm Xu</Text>
             <Text style={styles.tip}>• Điểm danh mỗi ngày, ngày thứ 7 liên tiếp nhận 500 Xu</Text>
             <Text style={styles.tip}>• Nhận 1% giá trị đơn sau khi giao hàng thành công</Text>
+            <SmallLink title="Quay vòng quay may mắn mỗi ngày ›" onPress={() => router.push('/lucky-wheel')} />
           </View>
           <Text style={styles.historyTitle}>Lịch sử Xu</Text>
         </View>
@@ -101,26 +103,28 @@ export default function CoinsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  hero: { backgroundColor: colors.green800, padding: 20, alignItems: 'center', gap: 6 },
-  heroLabel: { fontFamily: fonts.medium, fontSize: 13, color: colors.green100 },
+const styles = themed(() =>
+  StyleSheet.create({
+  hero: { backgroundColor: colors.fill800, padding: 20, alignItems: 'center', gap: 6 },
+  heroLabel: { fontFamily: fonts.medium, fontSize: 13, color: colors.onFill },
   heroValue: { fontFamily: fonts.bold, fontSize: 32, color: colors.white },
-  heroSub: { fontFamily: fonts.regular, fontSize: 12, color: colors.green100 },
-  block: { backgroundColor: colors.white, padding: 14, marginTop: 10, gap: 8 },
+  heroSub: { fontFamily: fonts.regular, fontSize: 12, color: colors.onFill },
+  block: { backgroundColor: colors.surface, padding: 14, marginTop: 10, gap: 8 },
   title: { fontFamily: fonts.semibold, fontSize: 15, color: colors.green800 },
   days: { flexDirection: 'row', gap: 4, marginTop: 4 },
   day: { flex: 1, alignItems: 'center', gap: 3, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.honey50, borderWidth: 1, borderColor: colors.honey50 },
-  dayClaimed: { backgroundColor: colors.honey, borderColor: colors.honey },
+  dayClaimed: { backgroundColor: colors.fillHoney, borderColor: colors.honey },
   dayToday: { borderColor: colors.honey },
   dayCoins: { fontFamily: fonts.bold, fontSize: 11, color: colors.honey },
   dayLabel: { fontFamily: fonts.regular, fontSize: 9, color: colors.ink2 },
-  btn: { backgroundColor: colors.honey, borderRadius: 8, paddingVertical: 12, alignItems: 'center', marginTop: 6 },
+  btn: { backgroundColor: colors.fillHoney, borderRadius: 8, paddingVertical: 12, alignItems: 'center', marginTop: 6 },
   btnText: { color: colors.white, fontFamily: fonts.semibold, fontSize: 14 },
   tip: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2 },
   historyTitle: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink, padding: 14, paddingBottom: 6 },
   empty: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink3, textAlign: 'center', padding: 20 },
-  row: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.white, padding: 14, borderBottomWidth: 1, borderColor: colors.line },
+  row: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, padding: 14, borderBottomWidth: 1, borderColor: colors.line },
   rowTitle: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink },
   rowTime: { fontFamily: fonts.regular, fontSize: 11, color: colors.ink3, marginTop: 2 },
   amount: { fontFamily: fonts.bold, fontSize: 15 },
-});
+}),
+);

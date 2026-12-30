@@ -2,32 +2,50 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { SmallBtn } from '../components/OrderActions';
 import { OrderCard, STATUS_LABEL } from '../components/OrderCard';
-import { Badge, Button, Empty, Stars } from '../components/ui';
-import { minPrice, shops, totalStock } from '../data/catalog';
-import type { OrderStatus } from '../data/types';
+import { FeedbackPanel } from '../components/seller/FeedbackPanel';
+import { FlashPanel } from '../components/seller/FlashPanel';
+import { PromosPanel } from '../components/seller/PromosPanel';
+import { StatsPanel } from '../components/seller/StatsPanel';
+import { Badge, Button, Empty } from '../components/ui';
+import { minPrice, totalStock } from '../data/catalog';
+import type { Order, OrderStatus } from '../data/types';
 import { unreadIn, useStore } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+import { colors, fonts, themed } from '../theme';
 import { previewText, timeLabel } from '../utils/chat';
-import { compact, formatDate, vnd } from '../utils/format';
+import { printPackingSlips } from '../utils/export';
+import { compact, vnd } from '../utils/format';
 
-// Kênh người bán (bản demo, dữ liệu mẫu): người bán xem và xử lý đơn, sản phẩm, tin nhắn, đánh giá của shop.
-// Khi có backend, mỗi tài khoản người bán chỉ thấy shop của chính mình.
+// Kênh người bán (dữ liệu mẫu). Mỗi lúc quản lý một shop: shop người dùng đăng ký, hoặc một shop mẫu để thử.
 
-type Tab = 'orders' | 'products' | 'chat' | 'reviews';
+type Tab = 'orders' | 'products' | 'promos' | 'chat' | 'feedback' | 'stats';
 type Filter = OrderStatus | 'return';
 
 export default function SellerScreen() {
   const { state, dispatch, catalog } = useStore();
-  const [shopId, setShopId] = useState(shops[0].id);
   const [tab, setTab] = useState<Tab>('orders');
   const [filter, setFilter] = useState<Filter>('pending');
-  const [replyFor, setReplyFor] = useState<string | null>(null);
-  const [replyText, setReplyText] = useState('');
+  const [printError, setPrintError] = useState('');
+  const shop = state.sellerShopId ? catalog.getShop(state.sellerShopId) : undefined;
 
+  if (!shop) {
+    return (
+      <Empty
+        icon="storefront-outline"
+        title="Bạn chưa có shop"
+        subtitle="Đăng ký mở shop miễn phí, hoặc thử quản lý một shop mẫu."
+        action={{ title: 'Mở shop / chọn shop', onPress: () => router.push('/seller-register') }}
+      />
+    );
+  }
+  const shopId = shop.id;
+  const print = (list: Order[]) => {
+    setPrintError('');
+    printPackingSlips(list, shop).catch((e: Error) => setPrintError(e.message));
+  };
   const orders = state.orders.filter((o) => o.shopId === shopId);
   const revenue = orders.filter((o) => o.status === 'delivered').reduce((s, o) => s + o.total, 0);
   const myProducts = catalog.all.filter((p) => p.shopId === shopId);
@@ -35,23 +53,44 @@ export default function SellerScreen() {
   const list = filter === 'return' ? orders.filter((o) => o.returnRequest) : orders.filter((o) => o.status === filter);
   const chatUnread = unreadIn(state, shopId, 'shop');
   const messages = state.chats[shopId] ?? [];
-  const reviews = myProducts.flatMap((p) => (state.userReviews[p.id] ?? []).map((r) => ({ product: p, review: r })));
   const lowStock = myProducts.filter((p) => !p.hidden && totalStock(p) < 10).length;
+  const openQuestions = myProducts.reduce((s, p) => s + (state.questions[p.id] ?? []).filter((q) => !q.answer).length, 0);
 
   const next: Partial<Record<OrderStatus, { to: OrderStatus; label: string }>> = {
     pending: { to: 'packing', label: 'Xác nhận đơn' },
     packing: { to: 'shipping', label: 'Giao cho vận chuyển' },
   };
 
+  const TABS: [Tab, string, number][] = [
+    ['orders', 'Đơn hàng', orders.filter((o) => o.status === 'pending').length + returns.length],
+    ['products', 'Sản phẩm', 0],
+    ['promos', 'Khuyến mãi', 0],
+    ['chat', 'Tin nhắn', chatUnread],
+    ['feedback', 'Đánh giá & Hỏi đáp', openQuestions],
+    ['stats', 'Thống kê', 0],
+  ];
+
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 30 }} keyboardShouldPersistTaps="handled">
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12, gap: 8 }}>
-        {shops.map((s) => (
-          <Pressable key={s.id} onPress={() => setShopId(s.id)} style={[styles.shopChip, shopId === s.id && styles.shopChipOn]}>
-            <Text style={[styles.shopChipText, shopId === s.id && { color: colors.white }]}>{s.name}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
+      <View style={styles.shopHead}>
+        <Image source={shop.logo} style={styles.shopLogo} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.shopName}>{shop.name}</Text>
+          <Text style={styles.pMeta}>
+            {shop.location}
+            {shop.ownerId ? ' · Shop của bạn' : ' · Shop mẫu (demo)'}
+          </Text>
+        </View>
+        <Pressable onPress={() => router.push('/seller-decor')} hitSlop={8} style={styles.headBtn} accessibilityLabel="Trang trí shop">
+          <Ionicons name="color-palette-outline" size={17} color={colors.green700} />
+        </Pressable>
+        <Pressable onPress={() => router.push({ pathname: '/shop/[id]', params: { id: shopId } })} hitSlop={8} style={styles.headBtn}>
+          <Text style={styles.headBtnText}>Xem shop</Text>
+        </Pressable>
+        <Pressable onPress={() => router.push('/seller-register')} hitSlop={8} style={styles.headBtn}>
+          <Text style={styles.headBtnText}>Đổi</Text>
+        </Pressable>
+      </View>
 
       <View style={styles.stats}>
         <Stat label="Chờ xác nhận" value={String(orders.filter((o) => o.status === 'pending').length)} />
@@ -59,6 +98,22 @@ export default function SellerScreen() {
         <Stat label="Trả hàng" value={String(returns.length)} />
         <Stat label="Doanh thu" value={vnd(revenue)} />
       </View>
+      {shop.status && shop.status !== 'active' ? (
+        <View style={[styles.warn, shop.status !== 'pending' && { backgroundColor: colors.red50 }]}>
+          <Ionicons
+            name={shop.status === 'pending' ? 'time-outline' : 'alert-circle-outline'}
+            size={16}
+            color={shop.status === 'pending' ? colors.honey : colors.red}
+          />
+          <Text style={styles.warnText}>
+            {shop.status === 'pending'
+              ? 'Shop đang chờ VHFresh duyệt. Bạn vẫn có thể thêm sản phẩm; người mua sẽ thấy shop sau khi được duyệt.'
+              : shop.status === 'rejected'
+                ? 'Hồ sơ shop bị từ chối. Liên hệ hotline 0936 658 231 để được hướng dẫn.'
+                : 'Shop đang bị tạm khóa do vi phạm. Sản phẩm không hiển thị với người mua.'}
+          </Text>
+        </View>
+      ) : null}
       {lowStock > 0 ? (
         <Pressable style={styles.warn} onPress={() => setTab('products')}>
           <Ionicons name="warning-outline" size={16} color={colors.honey} />
@@ -66,15 +121,8 @@ export default function SellerScreen() {
         </Pressable>
       ) : null}
 
-      <View style={styles.tabs}>
-        {(
-          [
-            ['orders', 'Đơn hàng', 0],
-            ['products', 'Sản phẩm', 0],
-            ['chat', 'Tin nhắn', chatUnread],
-            ['reviews', 'Đánh giá', 0],
-          ] as const
-        ).map(([k, label, badge]) => (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabs}>
+        {TABS.map(([k, label, badge]) => (
           <Pressable key={k} style={[styles.tab, tab === k && styles.tabOn]} onPress={() => setTab(k)}>
             <View>
               <Text style={[styles.tabText, tab === k && { color: colors.green700, fontFamily: fonts.semibold }]}>{label}</Text>
@@ -82,7 +130,7 @@ export default function SellerScreen() {
             </View>
           </Pressable>
         ))}
-      </View>
+      </ScrollView>
 
       {tab === 'orders' ? (
         <>
@@ -95,6 +143,13 @@ export default function SellerScreen() {
               </Pressable>
             ))}
           </ScrollView>
+          {(filter === 'packing' || filter === 'shipping') && list.length > 1 ? (
+            <Pressable style={styles.printAll} onPress={() => print(list)}>
+              <Ionicons name="print-outline" size={16} color={colors.green700} />
+              <Text style={styles.printAllText}>In phiếu giao hàng cho {list.length} đơn</Text>
+            </Pressable>
+          ) : null}
+          {printError ? <Text style={styles.printError}>{printError}</Text> : null}
           {list.length === 0 ? (
             <Empty icon="file-tray-outline" title="Không có đơn nào" subtitle="Đặt thử một đơn từ app để thấy đơn xuất hiện ở đây." />
           ) : (
@@ -112,15 +167,41 @@ export default function SellerScreen() {
                           <SmallBtn primary title="Đồng ý hoàn tiền" onPress={() => dispatch({ type: 'return/resolve', id: o.id, approve: true })} />
                         </>
                       ) : n ? (
-                        <SmallBtn primary title={n.label} onPress={() => dispatch({ type: 'orders/status', id: o.id, status: n.to })} />
+                        <>
+                          <SmallBtn
+                            title="Hủy đơn"
+                            onPress={() => router.push({ pathname: '/cancel/[orderId]', params: { orderId: o.id, as: 'seller' } })}
+                          />
+                          {o.status === 'packing' ? <SmallBtn title="In phiếu" onPress={() => print([o])} /> : null}
+                          <SmallBtn primary title={n.label} onPress={() => dispatch({ type: 'orders/status', id: o.id, status: n.to })} />
+                        </>
+                      ) : o.status === 'shipping' ? (
+                        <SmallBtn title="In phiếu" onPress={() => print([o])} />
                       ) : undefined
                     }
                   />
+                  {o.invoice ? (
+                    <View style={styles.returnBox}>
+                      <Text style={styles.returnTitle}>Khách yêu cầu xuất hóa đơn VAT</Text>
+                      <Text style={styles.returnText}>
+                        {o.invoice.company} · MST {o.invoice.taxCode}
+                      </Text>
+                      <Text style={styles.returnText}>
+                        {o.invoice.address} · {o.invoice.email}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {o.cancel ? (
+                    <View style={styles.returnBox}>
+                      <Text style={styles.returnText}>
+                        {o.cancel.by === 'seller' ? 'Shop hủy' : 'Người mua hủy'} · Lý do: {o.cancel.reason}
+                      </Text>
+                    </View>
+                  ) : null}
                   {rr ? (
                     <View style={styles.returnBox}>
                       <Text style={styles.returnTitle}>
-                        Yêu cầu trả hàng ·{' '}
-                        {rr.status === 'requested' ? 'Chờ xử lý' : rr.status === 'approved' ? 'Đã đồng ý' : 'Đã từ chối'}
+                        Yêu cầu trả hàng · {rr.status === 'requested' ? 'Chờ xử lý' : rr.status === 'approved' ? 'Đã đồng ý' : 'Đã từ chối'}
                       </Text>
                       <Text style={styles.returnText}>Lý do: {rr.reason}</Text>
                       {rr.note ? <Text style={styles.returnText}>Ghi chú: {rr.note}</Text> : null}
@@ -135,14 +216,11 @@ export default function SellerScreen() {
       ) : null}
 
       {tab === 'products' ? (
-        <View style={{ backgroundColor: colors.white, marginTop: 10 }}>
+        <View style={{ backgroundColor: colors.surface, marginTop: 10 }}>
           <View style={{ padding: 12 }}>
-            <Button
-              title="Thêm sản phẩm mới"
-              icon="add-circle-outline"
-              onPress={() => router.push({ pathname: '/seller-product', params: { shopId } })}
-            />
+            <Button title="Thêm sản phẩm mới" icon="add-circle-outline" onPress={() => router.push({ pathname: '/seller-product', params: { shopId } })} />
           </View>
+          {myProducts.length === 0 ? <Text style={[styles.pMeta, { padding: 12 }]}>Shop chưa có sản phẩm nào.</Text> : null}
           {myProducts.map((p) => {
             const stock = totalStock(p);
             return (
@@ -158,11 +236,17 @@ export default function SellerScreen() {
                   </Text>
                   <Text style={styles.pMeta}>
                     {vnd(minPrice(p))} · Đã bán {compact(p.sold)}
+                    {p.video ? ' · Có video' : ''}
                   </Text>
                   <Text style={[styles.pMeta, stock === 0 ? { color: colors.red } : stock < 10 ? { color: colors.honey } : null]}>
                     Kho: {stock} {stock === 0 ? '· Hết hàng' : stock < 10 ? '· Sắp hết' : ''}
                     {p.hidden ? ' · Đang ẩn' : ''}
                   </Text>
+                  {p.banned || p.review === 'pending' || p.review === 'rejected' ? (
+                    <Text style={[styles.pMeta, { color: p.review === 'pending' ? colors.honey : colors.red }]}>
+                      {p.banned ? 'Bị sàn gỡ do vi phạm' : p.review === 'pending' ? 'Chờ sàn duyệt' : 'Bị từ chối · sửa và lưu để gửi lại'}
+                    </Text>
+                  ) : null}
                 </View>
                 <Pressable onPress={() => dispatch({ type: 'product/toggleHidden', productId: p.id })} hitSlop={8} style={styles.hideBtn}>
                   <Ionicons name={p.hidden ? 'eye-off-outline' : 'eye-outline'} size={20} color={colors.green700} />
@@ -171,6 +255,13 @@ export default function SellerScreen() {
             );
           })}
         </View>
+      ) : null}
+
+      {tab === 'promos' ? (
+        <>
+          <PromosPanel shopId={shopId} />
+          <FlashPanel shopId={shopId} />
+        </>
       ) : null}
 
       {tab === 'chat' ? (
@@ -195,71 +286,8 @@ export default function SellerScreen() {
         )
       ) : null}
 
-      {tab === 'reviews' ? (
-        reviews.length === 0 ? (
-          <Empty icon="star-outline" title="Chưa có đánh giá mới" subtitle="Đánh giá của khách sau khi nhận hàng sẽ hiện ở đây." />
-        ) : (
-          reviews.map(({ product, review }) => {
-            const key = `${product.id}-${review.at}`;
-            return (
-              <View key={key} style={styles.reviewCard}>
-                <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-                  <Image source={product.images[0]} style={{ width: 40, height: 40, borderRadius: 6 }} />
-                  <Text style={[styles.pName, { flex: 1 }]} numberOfLines={1}>
-                    {product.name}
-                  </Text>
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
-                  <Text style={styles.pName}>{review.user}</Text>
-                  <Stars value={review.rating} />
-                  <Text style={styles.pMeta}>{review.at ? formatDate(review.at) : ''}</Text>
-                </View>
-                {review.text ? <Text style={styles.reviewText}>{review.text}</Text> : null}
-                {review.sellerReply ? (
-                  <View style={styles.replyBox}>
-                    <Text style={styles.replyLabel}>Phản hồi của bạn</Text>
-                    <Text style={styles.reviewText}>{review.sellerReply}</Text>
-                  </View>
-                ) : replyFor === key ? (
-                  <View style={{ gap: 8, marginTop: 8 }}>
-                    <TextInput
-                      value={replyText}
-                      onChangeText={setReplyText}
-                      placeholder="Cảm ơn khách, giải đáp thắc mắc…"
-                      placeholderTextColor={colors.ink3}
-                      style={styles.replyInput}
-                      multiline
-                    />
-                    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
-                      <SmallBtn title="Hủy" onPress={() => setReplyFor(null)} />
-                      <SmallBtn
-                        primary
-                        title="Gửi phản hồi"
-                        onPress={() => {
-                          if (!replyText.trim() || !review.at) return;
-                          dispatch({ type: 'review/reply', productId: product.id, at: review.at, reply: replyText.trim() });
-                          setReplyFor(null);
-                          setReplyText('');
-                        }}
-                      />
-                    </View>
-                  </View>
-                ) : (
-                  <View style={{ alignItems: 'flex-end', marginTop: 8 }}>
-                    <SmallBtn
-                      title="Phản hồi"
-                      onPress={() => {
-                        setReplyFor(key);
-                        setReplyText('');
-                      }}
-                    />
-                  </View>
-                )}
-              </View>
-            );
-          })
-        )
-      ) : null}
+      {tab === 'feedback' ? <FeedbackPanel products={myProducts} /> : null}
+      {tab === 'stats' ? <StatsPanel orders={orders} shopName={shop.name} /> : null}
     </ScrollView>
   );
 }
@@ -275,21 +303,27 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-const styles = StyleSheet.create({
-  shopChip: { borderWidth: 1, borderColor: colors.green700, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.white },
-  shopChipOn: { backgroundColor: colors.green700 },
-  shopChipText: { fontFamily: fonts.medium, fontSize: 13, color: colors.green700 },
-  stats: { flexDirection: 'row', backgroundColor: colors.white, paddingVertical: 14 },
+const styles = themed(() =>
+  StyleSheet.create({
+  printAll: { flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: 10, marginBottom: 8, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.green700, borderStyle: 'dashed', justifyContent: 'center', backgroundColor: colors.surface },
+  printAllText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.green700 },
+  printError: { marginHorizontal: 10, marginBottom: 8, fontFamily: fonts.regular, fontSize: 12, color: colors.red },
+  shopHead: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.surface, padding: 12, borderBottomWidth: 1, borderColor: colors.line },
+  shopLogo: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.cream2 },
+  shopName: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink },
+  headBtn: { borderWidth: 1, borderColor: colors.green700, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
+  headBtnText: { fontFamily: fonts.medium, fontSize: 12, color: colors.green700 },
+  stats: { flexDirection: 'row', backgroundColor: colors.surface, paddingVertical: 14 },
   stat: { flex: 1, alignItems: 'center', paddingHorizontal: 4 },
   statValue: { fontFamily: fonts.bold, fontSize: 16, color: colors.green800 },
   statLabel: { fontFamily: fonts.regular, fontSize: 11, color: colors.ink3, marginTop: 2, textAlign: 'center' },
   warn: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.honey50, paddingHorizontal: 12, paddingVertical: 8 },
   warnText: { fontFamily: fonts.regular, fontSize: 12, color: colors.honey, flex: 1 },
-  tabs: { flexDirection: 'row', backgroundColor: colors.white, marginTop: 10, borderBottomWidth: 1, borderColor: colors.line },
-  tab: { flex: 1, alignItems: 'center', paddingVertical: 12, borderBottomWidth: 2, borderColor: 'transparent' },
+  tabs: { backgroundColor: colors.surface, marginTop: 10, borderBottomWidth: 1, borderColor: colors.line, flexGrow: 0 },
+  tab: { paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 2, borderColor: 'transparent' },
   tabOn: { borderColor: colors.green700 },
   tabText: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2 },
-  filter: { borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.white },
+  filter: { borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.surface },
   filterOn: { borderColor: colors.green700, backgroundColor: colors.green50 },
   filterText: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2 },
   returnBox: { backgroundColor: colors.honey50, paddingHorizontal: 12, paddingVertical: 8, gap: 2 },
@@ -300,11 +334,7 @@ const styles = StyleSheet.create({
   pName: { fontFamily: fonts.medium, fontSize: 14, color: colors.ink },
   pMeta: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3, marginTop: 2 },
   hideBtn: { padding: 6 },
-  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.white, padding: 14, marginTop: 10 },
-  chatAvatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.green500, alignItems: 'center', justifyContent: 'center' },
-  reviewCard: { backgroundColor: colors.white, padding: 12, marginTop: 10 },
-  reviewText: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink, marginTop: 6, lineHeight: 20 },
-  replyBox: { backgroundColor: colors.cream2, borderRadius: 6, padding: 8, marginTop: 8 },
-  replyLabel: { fontFamily: fonts.semibold, fontSize: 12, color: colors.green800 },
-  replyInput: { minHeight: 60, borderWidth: 1, borderColor: colors.line, borderRadius: 8, padding: 10, fontFamily: fonts.regular, color: colors.ink, textAlignVertical: 'top' },
-});
+  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.surface, padding: 14, marginTop: 10 },
+  chatAvatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.fill500, alignItems: 'center', justifyContent: 'center' },
+}),
+);

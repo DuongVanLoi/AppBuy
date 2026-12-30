@@ -6,3 +6,10 @@ export async function pickImage(): Promise<string | null> {
   if (result.canceled || !result.assets?.length) return null;
   return result.assets[0].uri;
 }
+
+/** Mở thư viện chọn một video ngắn (tối đa 60 giây) cho sản phẩm. */
+export async function pickVideo(): Promise<string | null> {
+  const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], videoMaxDuration: 60 });
+  if (result.canceled || !result.assets?.length) return null;
+  return result.assets[0].uri;
+}

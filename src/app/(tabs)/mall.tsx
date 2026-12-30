@@ -5,7 +5,7 @@ import { FlatList, StyleSheet, Text, useWindowDimensions, View } from 'react-nat
 import { SearchHeader } from '../../components/HomeHeader';
 import { ProductCard } from '../../components/ProductCard';
 import { useCatalog } from '../../store/AppStore';
-import { colors, fonts } from '../../theme';
+import { colors, fonts, themed } from '../../theme';
 
 export default function MallScreen() {
   const { width } = useWindowDimensions();
@@ -46,11 +46,13 @@ export default function MallScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  hero: { backgroundColor: colors.green800, padding: 18, alignItems: 'center' },
+const styles = themed(() =>
+  StyleSheet.create({
+  hero: { backgroundColor: colors.fill800, padding: 18, alignItems: 'center' },
   heroTitle: { fontFamily: fonts.serif, fontSize: 24, color: colors.white },
-  heroSub: { fontFamily: fonts.serifItalic, fontSize: 14, color: colors.green100, marginTop: 2 },
-  promises: { flexDirection: 'row', backgroundColor: colors.white, paddingVertical: 12, marginBottom: 8 },
+  heroSub: { fontFamily: fonts.serifItalic, fontSize: 14, color: colors.onFill, marginTop: 2 },
+  promises: { flexDirection: 'row', backgroundColor: colors.surface, paddingVertical: 12, marginBottom: 8 },
   promise: { flex: 1, alignItems: 'center', gap: 4 },
   promiseText: { fontFamily: fonts.medium, fontSize: 11, color: colors.ink2 },
-});
+}),
+);

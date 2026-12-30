@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { minOriginal, minPrice } from '../data/catalog';
 import type { Product } from '../data/types';
-import { colors, fonts, radius, shadow } from '../theme';
+import { colors, fonts, radius, shadow, themed } from '../theme';
 import { compact, discountPercent } from '../utils/format';
 import { Price, Tag } from './ui';
 
@@ -56,17 +56,19 @@ export function ProductCard({ product, width }: { product: Product; width: numbe
   );
 }
 
-const styles = StyleSheet.create({
-  card: { backgroundColor: colors.white, borderRadius: radius.sm, overflow: 'hidden', ...shadow },
+const styles = themed(() =>
+  StyleSheet.create({
+  card: { backgroundColor: colors.surface, borderRadius: radius.sm, overflow: 'hidden', ...shadow },
   off: { position: 'absolute', top: 0, right: 0, backgroundColor: colors.honey50, paddingHorizontal: 5, paddingVertical: 2, borderBottomLeftRadius: 6 },
   offText: { color: colors.honey, fontFamily: fonts.bold, fontSize: 11 },
   soldOut: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.25)', alignItems: 'center', justifyContent: 'center' },
   soldOutText: { color: colors.white, fontFamily: fonts.bold, backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, overflow: 'hidden' },
   body: { padding: 8, gap: 4 },
   name: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink, lineHeight: 18, minHeight: 36 },
-  mall: { backgroundColor: colors.green700, color: colors.white, fontFamily: fonts.bold, fontSize: 10 },
+  mall: { backgroundColor: colors.fill700, color: colors.white, fontFamily: fonts.bold, fontSize: 10 },
   tags: { flexDirection: 'row', gap: 4, minHeight: 16 },
   bottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sold: { fontSize: 10, color: colors.ink3, fontFamily: fonts.regular },
   loc: { fontSize: 10, color: colors.ink3, fontFamily: fonts.regular },
-});
+}),
+);

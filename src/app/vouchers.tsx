@@ -3,13 +3,14 @@ import React, { useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Button } from '../components/ui';
-import { getShop, vouchers } from '../data/catalog';
-import { useStore } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+
+import { useCatalog, useStore } from '../store/AppStore';
+import { colors, fonts, themed } from '../theme';
 import { vnd } from '../utils/format';
 
 export default function VouchersScreen() {
   const { state, dispatch } = useStore();
+  const { getShop, vouchers } = useCatalog();
   const [tab, setTab] = useState<'all' | 'saved'>('all');
   const [code, setCode] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -52,7 +53,7 @@ export default function VouchersScreen() {
           const shop = v.shopId ? getShop(v.shopId) : null;
           return (
             <View style={styles.card}>
-              <View style={[styles.left, { backgroundColor: v.type === 'freeship' ? colors.green600 : shop ? colors.green800 : colors.honey }]}>
+              <View style={[styles.left, { backgroundColor: v.type === 'freeship' ? colors.fill600 : shop ? colors.fill800 : colors.fillHoney }]}>
                 <Ionicons name={v.type === 'freeship' ? 'car' : shop ? 'storefront' : 'pricetag'} size={24} color={colors.white} />
                 <Text style={styles.leftText} numberOfLines={2}>
                   {v.type === 'freeship' ? 'FREESHIP' : shop ? shop.name.replace(' (demo)', '') : 'VHFresh'}
@@ -76,21 +77,23 @@ export default function VouchersScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  redeem: { flexDirection: 'row', gap: 8, padding: 12, backgroundColor: colors.white },
+const styles = themed(() =>
+  StyleSheet.create({
+  redeem: { flexDirection: 'row', gap: 8, padding: 12, backgroundColor: colors.surface },
   input: { flex: 1, height: 40, borderWidth: 1, borderColor: colors.line, borderRadius: 8, paddingHorizontal: 12, fontFamily: fonts.regular, color: colors.ink },
-  msg: { fontFamily: fonts.regular, fontSize: 13, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.white },
-  tabs: { flexDirection: 'row', backgroundColor: colors.white, borderTopWidth: 1, borderColor: colors.line },
+  msg: { fontFamily: fonts.regular, fontSize: 13, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.surface },
+  tabs: { flexDirection: 'row', backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.line },
   tab: { flex: 1, alignItems: 'center', paddingVertical: 12, borderBottomWidth: 2, borderColor: 'transparent' },
   tabActive: { borderColor: colors.green700 },
   tabText: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink2 },
-  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.white, borderRadius: 8, overflow: 'hidden', borderWidth: 1, borderColor: colors.line },
+  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: 8, overflow: 'hidden', borderWidth: 1, borderColor: colors.line },
   left: { width: 86, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', padding: 6, gap: 4 },
   leftText: { color: colors.white, fontFamily: fonts.semibold, fontSize: 10, textAlign: 'center' },
   body: { flex: 1, padding: 10, gap: 2 },
   title: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
   sub: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3 },
-  btn: { backgroundColor: colors.green700, borderRadius: 4, paddingHorizontal: 12, paddingVertical: 6, marginRight: 10 },
+  btn: { backgroundColor: colors.fill700, borderRadius: 4, paddingHorizontal: 12, paddingVertical: 6, marginRight: 10 },
   btnSaved: { backgroundColor: colors.green50 },
   btnText: { color: colors.white, fontFamily: fonts.semibold, fontSize: 12 },
-});
+}),
+);

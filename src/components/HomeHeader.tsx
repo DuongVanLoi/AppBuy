@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useStore } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+import { colors, fonts, themed } from '../theme';
 import { Badge, CartButton } from './ui';
 
 export function SearchHeader({ placeholder = 'Tìm mật ong, dầu dừa, bột nêm…', showLogo = true }: { placeholder?: string; showLogo?: boolean }) {
@@ -20,7 +20,9 @@ export function SearchHeader({ placeholder = 'Tìm mật ong, dầu dừa, bột
         <Text style={styles.placeholder} numberOfLines={1}>
           {placeholder}
         </Text>
-        <Ionicons name="camera-outline" size={20} color={colors.ink3} />
+        <Pressable onPress={() => router.push('/scan')} hitSlop={8} accessibilityLabel="Quét mã QR">
+          <Ionicons name="qr-code-outline" size={19} color={colors.ink3} />
+        </Pressable>
       </Pressable>
       <CartButton count={cartCount} color={colors.white} />
       <Pressable onPress={() => router.push('/chats')} hitSlop={8} style={{ padding: 4 }}>
@@ -31,13 +33,14 @@ export function SearchHeader({ placeholder = 'Tìm mật ong, dầu dừa, bột
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: { backgroundColor: colors.green700, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 10, gap: 10 },
+const styles = themed(() =>
+  StyleSheet.create({
+  wrap: { backgroundColor: colors.fill700, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 10, gap: 10 },
   logo: { width: 34, height: 34, backgroundColor: colors.white, borderRadius: 17 },
   search: {
     flex: 1,
     height: 38,
-    backgroundColor: colors.white,
+    backgroundColor: colors.surface,
     borderRadius: 8,
     flexDirection: 'row',
     alignItems: 'center',
@@ -45,4 +48,5 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   placeholder: { flex: 1, color: colors.honey, fontFamily: fonts.regular, fontSize: 13 },
-});
+}),
+);

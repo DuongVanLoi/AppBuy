@@ -6,13 +6,13 @@ import {
   useFonts,
 } from '@expo-google-fonts/be-vietnam-pro';
 import { Lora_600SemiBold, Lora_600SemiBold_Italic } from '@expo-google-fonts/lora';
-import { Stack } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, useColorScheme, View } from 'react-native';
 
-import { AppStoreProvider } from '../store/AppStore';
-import { colors, fonts } from '../theme';
+import { AppStoreProvider, useStore } from '../store/AppStore';
+import { applyScheme, colors, fonts, type Scheme } from '../theme';
 
 export default function RootLayout() {
   const [loaded] = useFonts({
@@ -34,18 +34,40 @@ export default function RootLayout() {
 
   return (
     <AppStoreProvider>
-      <StatusBar style="dark" />
+      <ThemeGate />
+    </AppStoreProvider>
+  );
+}
+
+/**
+ * Áp bảng màu sáng/tối. Màu được đọc lúc render nên khi đổi chế độ phải dựng lại toàn bộ giao diện (đổi `key`);
+ * dữ liệu nằm ở AppStoreProvider phía ngoài nên không mất.
+ */
+function ThemeGate() {
+  const { state } = useStore();
+  const system = useColorScheme();
+  const scheme: Scheme = state.themeMode === 'system' ? (system === 'dark' ? 'dark' : 'light') : state.themeMode;
+  applyScheme(scheme);
+  return <AppStack key={scheme} scheme={scheme} />;
+}
+
+function AppStack({ scheme }: { scheme: Scheme }) {
+  const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
+  return (
+    <ThemeProvider value={{ ...base, colors: { ...base.colors, background: colors.bg, card: colors.surface, text: colors.ink, border: colors.line, primary: colors.green700 } }}>
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
           headerTintColor: colors.green800,
           headerTitleStyle: { fontFamily: fonts.semibold, fontSize: 17, color: colors.ink },
-          headerStyle: { backgroundColor: colors.white },
+          headerStyle: { backgroundColor: colors.surface },
           headerShadowVisible: false,
           headerBackButtonDisplayMode: 'minimal',
           contentStyle: { backgroundColor: colors.bg },
         }}
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false, animation: 'fade' }} />
         <Stack.Screen name="product/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="shop/[id]" options={{ title: 'Shop' }} />
         <Stack.Screen name="search" options={{ headerShown: false }} />
@@ -66,8 +88,26 @@ export default function RootLayout() {
         <Stack.Screen name="recent" options={{ title: 'Đã xem gần đây' }} />
         <Stack.Screen name="coins" options={{ title: 'VHFresh Xu' }} />
         <Stack.Screen name="seller" options={{ title: 'Kênh người bán' }} />
+        <Stack.Screen name="seller-decor" options={{ title: 'Trang trí shop' }} />
+        <Stack.Screen name="lucky-wheel" options={{ title: 'Vòng quay may mắn' }} />
+        <Stack.Screen name="qr" options={{ title: 'Mã QR', presentation: 'modal' }} />
+        <Stack.Screen name="scan" options={{ title: 'Quét mã QR' }} />
+        <Stack.Screen name="appearance" options={{ title: 'Giao diện' }} />
+        <Stack.Screen name="flash-sale" options={{ title: 'Flash Sale' }} />
+        <Stack.Screen name="referral" options={{ title: 'Mời bạn bè' }} />
+        <Stack.Screen name="subscribe/[productId]" options={{ title: 'Mua định kỳ' }} />
+        <Stack.Screen name="subscriptions" options={{ title: 'Gói mua định kỳ' }} />
+        <Stack.Screen name="price-watch" options={{ title: 'Theo dõi giá' }} />
+        <Stack.Screen name="admin" options={{ title: 'Quản trị sàn' }} />
+        <Stack.Screen name="wallet" options={{ title: 'Ví VHFresh Pay' }} />
+        <Stack.Screen name="tracking/[orderId]" options={{ title: 'Theo dõi đơn hàng' }} />
+        <Stack.Screen name="cancel/[orderId]" options={{ title: 'Hủy đơn hàng', presentation: 'modal' }} />
+        <Stack.Screen name="seller-register" options={{ title: 'Đăng ký bán hàng' }} />
+        <Stack.Screen name="profile" options={{ title: 'Hồ sơ của tôi' }} />
+        <Stack.Screen name="following" options={{ title: 'Shop đang theo dõi' }} />
+        <Stack.Screen name="report" options={{ title: 'Báo cáo vi phạm', presentation: 'modal' }} />
         <Stack.Screen name="review/[orderId]" options={{ title: 'Đánh giá sản phẩm', presentation: 'modal' }} />
       </Stack>
-    </AppStoreProvider>
+    </ThemeProvider>
   );
 }

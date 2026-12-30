@@ -1,7 +1,7 @@
 // DỮ LIỆU MẪU (demo). Tên, ảnh và giá gốc của sản phẩm lấy từ vhfresh.com.vn.
 // Số lượt bán, đánh giá, các shop đối tác và voucher chỉ để chạy thử giao diện.
 // Khi có backend (Supabase), thay file này bằng dữ liệu thật từ API.
-import type { Category, Product, Review, Shop, Variant, Voucher } from './types';
+import type { Category, Deal, FlashEntry, Product, Question, Review, Shop, Variant, Voucher } from './types';
 
 const IMG = 'https://vhfresh.com.vn/assets/img/';
 const LOGO = 'https://vhfresh.com.vn/assets/brand/logo-mark.png';
@@ -17,7 +17,7 @@ export const categories: Category[] = [
   { id: 'qua-tang', name: 'Quà tặng', icon: 'gift-outline' },
 ];
 
-export const shops: Shop[] = [
+export const seedShops: Shop[] = [
   {
     id: 'vhfresh',
     name: 'VHFresh Official',
@@ -105,7 +105,7 @@ const seeds: Seed[] = [
   { id: 'dau-xa-buoi', name: 'Dầu xả bưởi VHFresh', cat: 'cham-soc-toc', shop: 'thao-moc-viet', imgs: ['dau-xa-buoi/1.webp'], variants: [['Chai 500ml', 180000]], desc: 'Dầu xả bưởi giúp tóc suôn mượt.', sale: 15, sold: 1190, rating: 4.7 },
 ];
 
-const shopLocation = (id: string) => shops.find((s) => s.id === id)?.location ?? 'Việt Nam';
+const shopLocation = (id: string) => seedShops.find((s) => s.id === id)?.location ?? 'Việt Nam';
 const round = (n: number) => Math.round(n / 1000) * 1000;
 
 export const seedProducts: Product[] = seeds.map((s) => {
@@ -138,7 +138,7 @@ export const seedProducts: Product[] = seeds.map((s) => {
   };
 });
 
-export const vouchers: Voucher[] = [
+export const seedVouchers: Voucher[] = [
   { id: 'fs50', code: 'FREESHIP50', title: 'Miễn phí vận chuyển', type: 'freeship', value: 50000, minOrder: 150000, expiresInDays: 7 },
   { id: 'new30', code: 'BANMOI30K', title: 'Giảm 30k cho đơn đầu tiên', type: 'amount', value: 30000, minOrder: 199000, expiresInDays: 30 },
   { id: 'all10', code: 'SACH10', title: 'Giảm 10% tối đa 50k', type: 'percent', value: 10, maxDiscount: 50000, minOrder: 300000, expiresInDays: 5 },
@@ -154,7 +154,27 @@ export const banners = [
   { id: 'b3', title: 'Freeship toàn quốc', accent: 'Đơn từ 150k', subtitle: 'Nhập mã FREESHIP50', image: IMG + 'dau-dua/1.webp', bg: '#eef6ea' },
 ];
 
-export const getShop = (id: string) => shops.find((s) => s.id === id);
+export const seedDeals: Deal[] = [
+  { id: 'd-vh2', shopId: 'vhfresh', minQty: 2, percent: 5 },
+  { id: 'd-vh4', shopId: 'vhfresh', minQty: 4, percent: 10 },
+  { id: 'd-bc3', shopId: 'bep-chay', minQty: 3, percent: 10 },
+];
+
+/** Hỏi đáp mẫu cho vài sản phẩm. */
+export const seedQuestions: Record<string, Question[]> = {
+  'mat-ong-hoa-nhan': [
+    { id: 'q1', user: 'h***a', text: 'Mật ong có bị kết tinh không shop?', at: Date.UTC(2026, 10, 2), answer: 'Dạ mật ong nguyên chất có thể kết tinh khi trời lạnh, đó là hiện tượng tự nhiên. Bạn ngâm lọ vào nước ấm là tan ạ.', answerAt: Date.UTC(2026, 10, 2) },
+    { id: 'q2', user: 't***n', text: 'Trẻ 1 tuổi dùng được không?', at: Date.UTC(2026, 10, 10), answer: 'Dạ không nên cho trẻ dưới 1 tuổi dùng mật ong ạ.', answerAt: Date.UTC(2026, 10, 10) },
+  ],
+  'nuoc-mam-trai-dieu': [
+    { id: 'q3', user: 'l***y', text: 'Người ăn chay trường dùng được không ạ?', at: Date.UTC(2026, 10, 20), answer: 'Dạ được ạ, sản phẩm thuần chay 100%, không có thành phần động vật.', answerAt: Date.UTC(2026, 10, 20) },
+  ],
+};
+
+/** Ưu đãi combo tốt nhất cho số lượng mua ở một shop. */
+export function bestDeal(deals: Deal[], shopId: string, qty: number): Deal | undefined {
+  return deals.filter((d) => d.shopId === shopId && qty >= d.minQty).sort((a, b) => b.percent - a.percent)[0];
+}
 export const getVariant = (p: Product, variantId: string) => p.variants.find((v) => v.id === variantId) ?? p.variants[0];
 /** Giá niêm yết (chưa giảm) của một phân loại. */
 export const listPrice = (v: Variant) => v.originalPrice ?? v.price;
@@ -188,3 +208,26 @@ export const shippingMethods = [
 ];
 
 export const FREESHIP_THRESHOLD = 1000000; // giống web: miễn phí giao hàng cho đơn từ 1.000.000đ
+
+/** Giá Flash Sale cho mức giảm `percent`, tính trên giá niêm yết của phân loại đầu tiên (unitPrice áp cùng tỉ lệ cho mọi phân loại). */
+export function flashPriceFor(p: Product, percent: number): number {
+  return round(listPrice(p.variants[0]) * (1 - percent / 100));
+}
+
+/**
+ * Sản phẩm sàn tự chọn cho mỗi khung giờ Flash Sale (dữ liệu mẫu): chọn cố định theo khóa khung giờ
+ * để khung sắp tới luôn có hàng, và khi tới giờ thì giá được áp dụng thật.
+ */
+export function platformFlashPicks(slot: string): FlashEntry[] {
+  let h = 0;
+  for (const c of slot) h = (h * 33 + c.charCodeAt(0)) >>> 0;
+  const pool = seedProducts.filter((p) => !p.flashSale);
+  const out: FlashEntry[] = [];
+  for (let i = 0; i < 4 && pool.length; i++) {
+    const p = pool[(h + i * 7) % pool.length];
+    if (out.some((e) => e.productId === p.id)) continue;
+    const percent = 15 + ((h >>> (i * 3)) % 4) * 5; // 15–30%
+    out.push({ id: `auto-${slot}-${p.id}`, productId: p.id, slot, price: flashPriceFor(p, percent), total: 50, sold: (h >>> i) % 30 });
+  }
+  return out;
+}

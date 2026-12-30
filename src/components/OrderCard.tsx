@@ -3,10 +3,10 @@ import { router } from 'expo-router';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { getShop } from '../data/catalog';
 import type { Order, OrderStatus } from '../data/types';
-import { colors, fonts } from '../theme';
+import { colors, fonts, themed } from '../theme';
 import { vnd } from '../utils/format';
+import { useCatalog } from '../store/AppStore';
 import { Tag } from './ui';
 
 export const STATUS_LABEL: Record<OrderStatus, string> = {
@@ -19,6 +19,7 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
 };
 
 export function OrderCard({ order, actions }: { order: Order; actions?: React.ReactNode }) {
+  const { getShop } = useCatalog();
   const shop = getShop(order.shopId);
   const first = order.items[0];
   const count = order.items.reduce((s, i) => s + i.qty, 0);
@@ -56,8 +57,9 @@ export function OrderCard({ order, actions }: { order: Order; actions?: React.Re
   );
 }
 
-const styles = StyleSheet.create({
-  card: { backgroundColor: colors.white, marginTop: 10 },
+const styles = themed(() =>
+  StyleSheet.create({
+  card: { backgroundColor: colors.surface, marginTop: 10 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderBottomWidth: 1, borderColor: colors.line },
   shop: { flex: 1, fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
   status: { fontFamily: fonts.medium, fontSize: 13, color: colors.honey },
@@ -70,4 +72,5 @@ const styles = StyleSheet.create({
   total: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: 1, borderColor: colors.line },
   totalText: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, paddingHorizontal: 12, paddingBottom: 12 },
-});
+}),
+);

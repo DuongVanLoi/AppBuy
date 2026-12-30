@@ -1,12 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Button, Empty } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
-import { colors, fonts } from '../../theme';
+import { colors, fonts, themed } from '../../theme';
 import { vnd } from '../../utils/format';
+import { goBack } from '../../utils/nav';
 
 const REASONS = [
   'Sản phẩm bị lỗi, hư hỏng',
@@ -28,7 +29,7 @@ export default function ReturnScreen() {
   const submit = () => {
     if (!reason) return;
     dispatch({ type: 'return/request', id: order.id, reason, note: note.trim() || undefined });
-    router.back();
+    goBack('/orders');
   };
 
   return (
@@ -66,13 +67,15 @@ export default function ReturnScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   info: { flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: colors.green50, padding: 12 },
   infoText: { flex: 1, fontFamily: fonts.regular, fontSize: 13, color: colors.green800 },
-  block: { backgroundColor: colors.white, padding: 14, marginTop: 10 },
+  block: { backgroundColor: colors.surface, padding: 14, marginTop: 10 },
   title: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink, marginBottom: 6 },
   option: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 },
   optionText: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink },
   input: { minHeight: 90, borderWidth: 1, borderColor: colors.line, borderRadius: 8, padding: 10, fontFamily: fonts.regular, color: colors.ink, textAlignVertical: 'top' },
   refund: { fontFamily: fonts.bold, fontSize: 16, color: colors.honey },
-});
+}),
+);

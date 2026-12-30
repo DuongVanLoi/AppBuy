@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { listPrice, unitPrice } from "../data/catalog";
 import type { Product } from "../data/types";
-import { colors, fonts } from "../theme";
+import { colors, fonts, themed } from "../theme";
 import { Button, Price, QtyStepper } from "./ui";
 
 export type SheetMode = "cart" | "buy" | null;
@@ -125,11 +125,12 @@ export function VariantSheet({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() =>
+  StyleSheet.create({
   root: { flex: 1, justifyContent: "flex-end" },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.4)" },
   sheet: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.surface,
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     padding: 16,
@@ -147,7 +148,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     marginTop: -40,
     borderWidth: 2,
-    borderColor: colors.white,
+    borderColor: colors.surface,
   },
   stock: {
     fontFamily: fonts.regular,
@@ -181,4 +182,5 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginTop: 6,
   },
-});
+}),
+);

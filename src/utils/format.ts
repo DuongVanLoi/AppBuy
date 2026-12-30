@@ -21,3 +21,9 @@ export function formatDate(ts: number): string {
 export function uid(prefix = ''): string {
   return prefix + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase();
 }
+
+/** Che tên người dùng giống Shopee: "Nguyễn An" → "n***n". */
+export function maskName(name: string): string {
+  const n = name.trim().toLowerCase().replace(/\s+/g, '');
+  return n.length <= 2 ? `${n[0] ?? '*'}***` : `${n[0]}***${n[n.length - 1]}`;
+}
