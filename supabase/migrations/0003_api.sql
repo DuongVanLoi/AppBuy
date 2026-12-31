@@ -38,7 +38,7 @@ begin
       'reviews', (select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', r.id, 'user', r.user_name, 'rating', r.rating, 'text', r.text, 'variant', r.variant_name,
            'images', case when r.images = '{}' then null else to_jsonb(r.images) end, 'sellerReply', r.seller_reply, 'at', private.ms(r.created_at),
            'daysAgo', floor(extract(epoch from now() - r.created_at) / 86400))) order by r.created_at desc), '[]')
-         from (select * from reviews x where x.product_id = p.id order by x.created_at desc limit 20) r)
+         from (select * from reviews x where x.product_id = p.id and not x.hidden order by x.created_at desc limit 20) r)
     )) order by p.created_at desc, p.id), '[]')
   into v_products from vis p;
 
@@ -48,7 +48,7 @@ begin
   ) q;
 
   return jsonb_build_object(
-    'shops', v_shops, 'products', v_products, 'questions', v_questions,
+    'settings', private.settings_json(), 'shops', v_shops, 'products', v_products, 'questions', v_questions,
     'vouchers', (select coalesce(jsonb_agg(private.voucher_json(v) order by v.created_at desc), '[]') from private.usable_vouchers(me) v),
     'deals', (select coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'shopId', d.shop_id, 'minQty', d.min_qty, 'percent', d.percent) order by d.min_qty), '[]') from deals d),
     'flash', (select coalesce(jsonb_agg(jsonb_build_object('id', f.id, 'productId', f.product_id, 'slot', f.slot, 'price', f.price, 'total', f.total, 'sold', f.sold) order by f.starts_at), '[]') from flash_entries f where f.ends_at > now() - interval '1 day'),
@@ -95,15 +95,15 @@ begin
     'subscriptions', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'productId', product_id, 'variantId', variant_id, 'qty', qty, 'everyDays', every_days, 'nextAt', private.ms(next_at), 'active', active, 'orders', to_jsonb(order_ids), 'createdAt', private.ms(created_at)) order by created_at desc), '[]') from subscriptions where user_id = me),
     'notifications', (select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', n.id::text, 'kind', n.kind, 'title', n.title, 'body', n.body, 'orderId', n.order_id, 'shopId', n.shop_id, 'read', n.read, 'at', private.ms(n.created_at))) order by n.id desc), '[]') from (select * from notifications where user_id = me order by id desc limit 100) n),
     'orders', (select coalesce(jsonb_agg(private.order_json(o) order by o.created_at desc), '[]') from (select * from orders where buyer_id = me order by created_at desc limit 200) o),
-    'shopOrders', (select coalesce(jsonb_agg(private.order_json(o) order by o.created_at desc), '[]') from (select * from orders where shop_id = any (v_shops) order by created_at desc limit 500) o),
+    'shopOrders', (select coalesce(jsonb_agg(private.order_json(o) order by o.created_at desc), '[]') from (select * from orders where shop_id = any (v_shops) and (payment <> 'bank' or paid_at is not null) order by created_at desc limit 500) o),
     'adminOrders', case when adm then (select coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'shopId', o.shop_id, 'total', o.total, 'status', o.status, 'createdAt', private.ms(o.created_at)) order by o.created_at desc), '[]') from (select * from orders order by created_at desc limit 1000) o) else '[]'::jsonb end,
     'reports', (select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', r.id, 'target', r.target, 'targetId', r.target_id, 'reason', r.reason, 'note', r.note, 'status', r.status, 'at', private.ms(r.created_at))) order by r.created_at desc), '[]') from (select * from reports where adm or user_id = me order by created_at desc limit 200) r),
     'threads', (select coalesce(jsonb_agg(jsonb_build_object(
         'key', case when c.buyer_id = me then c.shop_id else c.shop_id || '~' || c.buyer_id end, 'shopId', c.shop_id,
         'buyerName', coalesce((select name from profiles where id = c.buyer_id), 'Khách hàng'),
-        'buyerReadAt', private.ms(c.buyer_read_at), 'shopReadAt', private.ms(c.shop_read_at), 'messages', private.thread_json(c)) order by c.last_at desc), '[]')
+        'buyerReadAt', private.ms(c.buyer_read_at), 'shopReadAt', private.ms(c.shop_read_at), 'blockedBy', c.blocked_by, 'messages', private.thread_json(c)) order by c.last_at desc), '[]')
       from (select * from conversations where buyer_id = me or shop_id = any (v_shops) order by last_at desc limit 100) c)
-  );
+  ) || private.finance_json(me, adm);
 end $$;
 
 /* ---------- Tài khoản và lựa chọn của người mua ---------- */
@@ -247,7 +247,7 @@ end $$;
 create or replace function public.add_report(p_target text, p_target_id text, p_reason text, p_note text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
 declare me uuid := private.me();
 begin
-  if not ((p_target = 'product' and exists (select 1 from products where id = p_target_id)) or (p_target = 'shop' and exists (select 1 from shops where id = p_target_id))) then raise exception 'Nội dung báo cáo không hợp lệ.'; end if;
+  if not ((p_target = 'review' and exists (select 1 from reviews where id::text = p_target_id and not hidden)) or (p_target = 'product' and exists (select 1 from products where id = p_target_id)) or (p_target = 'shop' and exists (select 1 from shops where id = p_target_id))) then raise exception 'Nội dung báo cáo không hợp lệ.'; end if;
   if exists (select 1 from reports where user_id = me and target_id = p_target_id and status = 'open') then raise exception 'Bạn đã báo cáo nội dung này, VHFresh đang xem xét.'; end if;
   insert into reports (user_id, target, target_id, reason, note) values (me, p_target, p_target_id, coalesce(private.clean(p_reason, 200), 'Khác'), private.clean(p_note, 1000));
   perform private.notify(me, 'system', 'Đã nhận báo cáo', 'Cảm ơn bạn. VHFresh sẽ xem xét báo cáo trong vòng 24 giờ.');
@@ -270,6 +270,7 @@ begin
     select * into c from conversations where shop_id = p_shop and buyer_id = v_buyer;
     if not found and not exists (select 1 from orders where shop_id = p_shop and buyer_id = v_buyer) then raise exception 'Khách này chưa từng liên hệ hoặc mua hàng của shop.'; end if;
   end if;
+  if exists (select 1 from conversations where shop_id = p_shop and buyer_id = v_buyer and blocked_by is not null) then raise exception 'Hội thoại đã bị chặn nên không gửi được tin.'; end if;
   insert into conversations (shop_id, buyer_id) values (p_shop, v_buyer) on conflict (shop_id, buyer_id) do update set last_at = clock_timestamp() returning * into c;
   if (select count(*) from messages where conversation_id = c.id and sender = v_side and created_at > now() - interval '1 minute') >= 30 then raise exception 'Bạn gửi tin quá nhanh, vui lòng chờ một chút.'; end if;
   insert into messages (conversation_id, sender, text, product_id, order_id, image)
@@ -277,6 +278,12 @@ begin
   if v_side = 'me' then update conversations set buyer_read_at = clock_timestamp() where id = c.id; else update conversations set shop_read_at = clock_timestamp() where id = c.id; end if;
   perform private.ping(v_buyer);
   perform private.ping(m) from private.managers(p_shop) m;
+  -- Không đưa nội dung tin nhắn vào thông báo đẩy
+  if v_side = 'shop' then
+    perform private.push(v_buyer, (select name from shops where id = p_shop), 'Bạn có tin nhắn mới', jsonb_build_object('chatShopId', p_shop));
+  else
+    perform private.push(m, 'Tin nhắn mới từ khách', 'Mở Kênh người bán để trả lời', jsonb_build_object('chatShopId', p_shop, 'chatBuyerId', v_buyer)) from private.managers(p_shop) m;
+  end if;
 end $$;
 
 create or replace function public.read_chat(p_shop text, p_buyer uuid) returns void language plpgsql security definer set search_path = public, pg_temp as $$
@@ -467,32 +474,15 @@ create or replace function public.admin_resolve_report(p_id uuid, p_action text)
 declare r reports; v_shop text;
 begin
   perform private.need_admin();
-  if p_action not in ('dismiss', 'removeProduct', 'suspendShop') then raise exception 'Thao tác không hợp lệ.'; end if;
+  if p_action not in ('dismiss', 'removeProduct', 'suspendShop', 'removeReview') then raise exception 'Thao tác không hợp lệ.'; end if;
   update reports set status = case p_action when 'dismiss' then 'dismissed' else 'actioned' end where id = p_id returning * into r;
   if not found then raise exception 'Không tìm thấy báo cáo.'; end if;
   if p_action = 'removeProduct' and r.target = 'product' then
     update products set banned = true where id = r.target_id returning shop_id into v_shop;
     perform private.notify((select owner_id from shops where id = v_shop), 'system', 'Sản phẩm bị gỡ', 'Một sản phẩm của shop bị gỡ do vi phạm quy định.');
-  elsif p_action = 'suspendShop' then
+  elsif p_action = 'removeReview' and r.target = 'review' then
+    perform private.remove_review(r.target_id::uuid);
+  elsif p_action = 'suspendShop' and r.target in ('shop', 'product') then
     perform public.admin_set_shop(case r.target when 'shop' then r.target_id else (select shop_id from products where id = r.target_id) end, 'suspended');
   end if;
 end $$;
-
-/* ---------- Quyền gọi hàm ---------- */
-
-do $$
-declare f record;
-begin
-  -- Postgres mặc định cho mọi người gọi hàm mới: thu hồi hết rồi cấp lại từng nhóm
-  for f in select p.oid::regprocedure as sig, n.nspname, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'private' or (n.nspname = 'public' and p.proname in (
-      'place_order','cancel_order','advance_order','request_return','resolve_return','check_in','spin_wheel','apply_referral','admin_adjust_wallet','save_subscription','update_subscription','cancel_subscription','run_subscription_now',
-      'get_catalog','get_mine','update_profile','save_address','delete_address','set_favorite','set_follow','save_voucher','set_flash_reminder','set_price_watch','read_notifications',
-      'add_review','rate_shop','reply_review','ask_question','answer_question','add_report','send_message','read_chat','register_shop','decorate_shop','save_product','set_product_hidden',
-      'create_voucher','delete_voucher','create_deal','delete_deal','register_flash','unregister_flash','admin_set_shop','admin_review_product','admin_resolve_report'))
-  loop
-    execute format('revoke execute on function %s from public, anon, authenticated', f.sig);
-    if f.nspname = 'public' then execute format('grant execute on function %s to authenticated', f.sig); end if;
-  end loop;
-end $$;
-grant execute on function public.get_catalog() to anon; -- khách chưa đăng nhập vẫn xem được hàng

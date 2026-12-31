@@ -60,6 +60,21 @@ export async function verifyOtp(phone: string, token: string): Promise<void> {
   if (error) throw new ServerError('Mã OTP không đúng hoặc đã hết hạn.');
 }
 
+/** Xóa tài khoản trên máy chủ, rồi dọn ảnh đã tải lên (phiên đăng nhập còn hiệu lực đến khi hết giờ) và đăng xuất. */
+export async function deleteAccount(): Promise<void> {
+  const { data } = await supabase!.auth.getSession();
+  const uid = data.session?.user.id;
+  await call('delete_account');
+  const media = supabase!.storage.from('media');
+  for (let i = 0; uid && i < 50; i++) {
+    const { data: files } = await media.list(uid, { limit: 100 });
+    if (!files?.length) break;
+    const { error } = await media.remove(files.map((f) => `${uid}/${f.name}`));
+    if (error) break;
+  }
+  await supabase!.auth.signOut({ scope: 'local' });
+}
+
 const EXT: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/gif': 'gif',
   'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',

@@ -11,13 +11,14 @@ import { goBack } from '../utils/nav';
 
 const PRODUCT_REASONS = ['Hàng giả, hàng nhái', 'Sản phẩm cấm buôn bán', 'Hình ảnh / mô tả sai sự thật', 'Giá bất thường', 'Nội dung phản cảm', 'Khác'];
 const SHOP_REASONS = ['Shop lừa đảo', 'Shop bán hàng giả', 'Thái độ không tốt', 'Giao sai / không giao hàng', 'Khác'];
+const REVIEW_REASONS = ['Xúc phạm, công kích', 'Nội dung phản cảm', 'Quảng cáo, spam', 'Đánh giá giả', 'Lộ thông tin cá nhân', 'Khác'];
 
 export default function ReportScreen() {
-  const { target, id } = useLocalSearchParams<{ target: 'product' | 'shop'; id: string }>();
+  const { target, id, name: shown } = useLocalSearchParams<{ target: 'product' | 'shop' | 'review'; id: string; name?: string }>();
   const { state, dispatch, catalog } = useStore();
   const [reason, setReason] = useState<string | null>(null);
   const [note, setNote] = useState('');
-  const name = target === 'shop' ? catalog.getShop(id)?.name : catalog.getProduct(id)?.name;
+  const name = target === 'review' ? shown : target === 'shop' ? catalog.getShop(id)?.name : catalog.getProduct(id)?.name;
   const already = state.reports.some((r) => r.target === target && r.targetId === id);
 
   return (
@@ -25,12 +26,12 @@ export default function ReportScreen() {
       <View style={styles.head}>
         <Ionicons name="flag-outline" size={18} color={colors.red} />
         <Text style={styles.headText} numberOfLines={2}>
-          Báo cáo {target === 'shop' ? 'shop' : 'sản phẩm'}: {name}
+          Báo cáo {target === 'shop' ? 'shop' : target === 'review' ? 'đánh giá' : 'sản phẩm'}: {name}
         </Text>
       </View>
       {already ? <Text style={styles.notice}>Bạn đã báo cáo mục này. VHFresh đang xem xét.</Text> : null}
       <View style={styles.block}>
-        {(target === 'shop' ? SHOP_REASONS : PRODUCT_REASONS).map((r) => (
+        {(target === 'shop' ? SHOP_REASONS : target === 'review' ? REVIEW_REASONS : PRODUCT_REASONS).map((r) => (
           <Pressable key={r} style={styles.option} onPress={() => setReason(r)}>
             <Ionicons name={reason === r ? 'radio-button-on' : 'radio-button-off'} size={20} color={colors.green700} />
             <Text style={styles.optionText}>{r}</Text>

@@ -6,13 +6,14 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { OrderActions } from '../../components/OrderActions';
-import { STATUS_LABEL } from '../../components/OrderCard';
+import { orderLabel, STATUS_LABEL } from '../../components/OrderCard';
 import { Empty, Tag } from '../../components/ui';
 
 import { paymentName } from '../../data/payments';
 import type { OrderStatus } from '../../data/types';
 import { useCatalog, useStore } from '../../store/AppStore';
 import { colors, fonts, themed } from '../../theme';
+import { isUnpaid } from '../../utils/finance';
 import { formatDate, vnd } from '../../utils/format';
 import { addressLine } from '../../data/regions';
 
@@ -33,14 +34,14 @@ export default function OrderDetail() {
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ paddingBottom: 90 }}>
         <View style={[styles.banner, (order.status === 'cancelled' || order.status === 'returned') && { backgroundColor: colors.fillGray }]}>
-          <Text style={styles.bannerTitle}>{STATUS_LABEL[order.status]}</Text>
+          <Text style={styles.bannerTitle}>{orderLabel(order)}</Text>
           <Text style={styles.bannerSub}>
-            {order.status === 'pending' && 'Người bán sẽ xác nhận đơn của bạn sớm.'}
+            {order.status === 'pending' && (isUnpaid(order) ? `Chuyển khoản với nội dung ${order.payCode} để người bán bắt đầu xử lý.` : 'Người bán sẽ xác nhận đơn của bạn sớm.')}
             {order.status === 'packing' && 'Người bán đang chuẩn bị hàng.'}
             {order.status === 'shipping' && 'Đơn hàng đang trên đường giao đến bạn.'}
             {order.status === 'delivered' && 'Cảm ơn bạn đã mua sắm tại VHFresh!'}
             {order.status === 'cancelled' &&
-              `${order.cancel?.by === 'seller' ? 'Người bán' : 'Bạn'} đã hủy đơn${order.cancel ? `. Lý do: ${order.cancel.reason}` : ''}.`}
+              `${order.cancel?.by === 'seller' ? 'Người bán' : order.cancel?.by === 'system' ? 'Hệ thống' : 'Bạn'} đã hủy đơn${order.cancel ? `. Lý do: ${order.cancel.reason}` : ''}.`}
             {order.status === 'returned' && 'Yêu cầu trả hàng đã được chấp nhận.'}
             {order.refundedToWallet ? ` Đã hoàn ${vnd(order.refundedToWallet)} vào Ví VHFresh Pay.` : ''}
           </Text>
@@ -134,6 +135,7 @@ export default function OrderDetail() {
         <View style={styles.block}>
           <Row label="Mã đơn hàng" value={order.id} />
           <Row label="Phương thức thanh toán" value={paymentName(order.payment)} />
+          {order.payCode ? <Row label="Mã chuyển khoản" value={`${order.payCode}${order.paidAt ? ' · Đã nhận tiền' : ''}`} /> : null}
           <Row label="Thời gian đặt hàng" value={formatDate(order.createdAt)} />
           {order.note ? <Row label="Lời nhắn" value={order.note} /> : null}
           {order.invoice ? (

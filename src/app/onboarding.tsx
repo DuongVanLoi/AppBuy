@@ -21,13 +21,13 @@ const SLIDES: { icon: IconName; title: string; body: string; points: string[] }[
     icon: 'flash',
     title: 'Săn deal mỗi ngày',
     body: 'Flash Sale 4 khung giờ, voucher shop, combo mua nhiều và Xu thưởng cho mỗi đơn hàng.',
-    points: ['Flash Sale 0h · 9h · 12h · 20h', 'Điểm danh, vòng quay nhận Xu', 'Mời bạn bè nhận 10.000 Xu'],
+    points: ['Flash Sale 0h · 9h · 12h · 20h', 'Điểm danh, vòng quay nhận Xu', 'Mời bạn bè cùng nhận Xu'],
   },
   {
     icon: 'car',
     title: 'Giao tận nhà, yên tâm mua',
     body: 'Theo dõi đơn từng chặng, thanh toán khi nhận hàng hoặc ví VHFresh Pay.',
-    points: ['Freeship đơn từ 1.000.000đ', 'Đổi trả trong 7 ngày', 'Hoàn tiền khi trả hàng'],
+    points: ['Freeship cho đơn lớn', 'Đổi trả trong 7 ngày', 'Hoàn tiền khi trả hàng'],
   },
 ];
 

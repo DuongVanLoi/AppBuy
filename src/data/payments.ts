@@ -11,7 +11,7 @@ export const PAYMENTS: { id: PaymentMethod; name: string; icon: IconName; note?:
   { id: 'vnpay', name: 'VNPay (ATM / QR ngân hàng)', icon: 'qr-code-outline', note: 'Cần tích hợp cổng VNPay' },
   { id: 'momo', name: 'Ví MoMo', icon: 'wallet-outline', note: 'Cần tích hợp cổng MoMo' },
   { id: 'zalopay', name: 'Ví ZaloPay', icon: 'wallet-outline', note: 'Cần tích hợp cổng ZaloPay' },
-  { id: 'bank', name: 'Chuyển khoản ngân hàng', icon: 'business-outline' },
+  { id: 'bank', name: 'Chuyển khoản ngân hàng', icon: 'business-outline', note: 'Quét mã QR bằng app ngân hàng, VHFresh xác nhận rồi shop mới giao' },
 ];
 
 export const paymentName = (id: PaymentMethod) => PAYMENTS.find((p) => p.id === id)?.name ?? id;

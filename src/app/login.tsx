@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -70,6 +71,17 @@ export default function LoginScreen() {
             <TextInput value={name} onChangeText={setName} placeholder="Họ tên (không bắt buộc)" placeholderTextColor={colors.ink3} style={styles.input} />
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <Button title="Tiếp tục" onPress={sendOtp} disabled={!phone} loading={busy} />
+            <Text style={styles.legal}>
+              Bằng việc tiếp tục, bạn đồng ý với{' '}
+              <Text style={styles.link} onPress={() => router.push('/terms')}>
+                Điều khoản sử dụng
+              </Text>{' '}
+              và{' '}
+              <Text style={styles.link} onPress={() => router.push('/privacy')}>
+                Chính sách bảo mật
+              </Text>
+              .
+            </Text>
           </View>
         ) : (
           <View style={{ width: '100%', gap: 12, marginTop: 28 }}>
@@ -103,6 +115,8 @@ const styles = themed(() =>
   slogan: { fontFamily: fonts.serifItalic, fontSize: 15, color: colors.green600, marginTop: 4 },
   input: { height: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 10, paddingHorizontal: 14, backgroundColor: colors.surface, fontFamily: fonts.regular, fontSize: 15, color: colors.ink },
   error: { color: colors.red, fontFamily: fonts.regular, fontSize: 13 },
+  legal: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3, textAlign: 'center', lineHeight: 18 },
+  link: { color: colors.green700, fontFamily: fonts.medium },
   hint: { fontFamily: fonts.regular, fontSize: 14, color: colors.ink2, textAlign: 'center' },
   demo: { fontFamily: fonts.regular, fontSize: 12, color: colors.honey, textAlign: 'center' },
 }),

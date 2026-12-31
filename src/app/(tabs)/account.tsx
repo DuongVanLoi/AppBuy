@@ -110,6 +110,9 @@ export default function AccountScreen() {
         ) : null}
         <Row icon="call-outline" label="Hotline 0936 658 231" onPress={() => Linking.openURL('tel:0936658231')} />
         <Row icon="globe-outline" label="Website vhfresh.com.vn" onPress={() => Linking.openURL('https://vhfresh.com.vn')} />
+        <Row icon="document-text-outline" label="Điều khoản sử dụng" onPress={() => router.push('/terms')} />
+        <Row icon="lock-closed-outline" label="Chính sách bảo mật" onPress={() => router.push('/privacy')} />
+        {user ? <Row icon="trash-outline" label="Xóa tài khoản" onPress={() => router.push('/delete-account')} /> : null}
         {user ? <Row icon="log-out-outline" label="Đăng xuất" danger onPress={() => dispatch({ type: 'logout' })} /> : null}
       </View>
       <Text style={styles.version}>VHFresh · phiên bản 1.0.0{isRemote ? '' : ' (demo)'}</Text>

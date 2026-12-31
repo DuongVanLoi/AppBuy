@@ -18,9 +18,13 @@ const PLATFORM = `
   create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
   create table storage.objects (id uuid default gen_random_uuid(), bucket_id text, name text);
   alter table storage.objects enable row level security;
-  grant usage on schema storage to authenticated; grant insert on storage.objects to authenticated;
+  grant usage on schema storage to authenticated; grant select, insert, update, delete on storage.objects to authenticated;
   create function storage.foldername(n text) returns text[] language sql immutable as $$ select (string_to_array(n, '/'))[1:array_length(string_to_array(n, '/'), 1) - 1] $$;
   create publication supabase_realtime;
+  create schema net;
+  create table net.sent (id bigint generated always as identity, url text, body jsonb);
+  create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000) returns bigint language sql as $$
+    insert into net.sent (url, body) values (url, body) returning id $$;
   create schema cron;
   create table cron.job (jobname text primary key, schedule text, command text);
   create function cron.schedule(a text, b text, c text) returns bigint language sql as $$
@@ -30,8 +34,8 @@ const PLATFORM = `
 export async function start() {
   const db = await PGlite.create();
   await db.exec(PLATFORM);
-  // PGlite không có pg_cron nên bỏ đúng dòng cài tiện ích; mọi thứ khác chạy nguyên văn
-  const setup = file('setup.sql').replace('create extension if not exists pg_cron;', '');
+  // PGlite không có pg_cron nên và pg_net nên bỏ đúng hai dòng cài tiện ích; mọi thứ khác chạy nguyên văn
+  const setup = file('setup.sql').replace(/create extension if not exists pg_(cron|net);/g, '');
   await db.exec(setup).catch((e) => {
     const at = Number(e.position ?? 0);
     throw new Error(`setup.sql: ${e.message} ở gần: …${setup.slice(Math.max(0, at - 160), at + 60)}`);

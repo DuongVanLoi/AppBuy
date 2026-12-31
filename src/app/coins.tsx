@@ -10,7 +10,6 @@ import { dayKey } from '../utils/day';
 import { formatDate } from '../utils/format';
 
 // Điểm danh 7 ngày liên tiếp: ngày 7 nhận nhiều xu nhất. 1 xu = 1đ khi thanh toán.
-const REWARDS = [100, 100, 200, 100, 100, 200, 500];
 
 /** Số ngày điểm danh liên tiếp tính đến hôm qua (chưa tính hôm nay). */
 function streakBefore(today: Date, checkins: string[]): number {
@@ -23,20 +22,21 @@ function streakBefore(today: Date, checkins: string[]): number {
   }
 }
 
-function todayInfo(checkins: string[]) {
+function todayInfo(checkins: string[], cycle: number) {
   const today = new Date();
   const key = dayKey(today);
   const done = checkins.includes(key);
-  const prior = streakBefore(today, checkins) % 7;
+  const prior = streakBefore(today, checkins) % cycle;
   return { key, done, prior };
 }
 
 export default function CoinsScreen() {
   const { state, dispatch } = useStore();
-  const { key, done, prior } = todayInfo(state.checkins);
+  const rewards = state.settings.checkinRewards;
+  const { key, done, prior } = todayInfo(state.checkins, rewards.length);
   // vị trí hôm nay trong chuỗi 7 ngày
   const todayIndex = prior;
-  const reward = REWARDS[todayIndex];
+  const reward = rewards[todayIndex];
 
   return (
     <FlatList
@@ -50,13 +50,13 @@ export default function CoinsScreen() {
               <Ionicons name="logo-bitcoin" size={30} color={colors.honey} />
               <Text style={styles.heroValue}>{state.coins.toLocaleString('vi-VN')}</Text>
             </View>
-            <Text style={styles.heroSub}>1 Xu = 1đ · Dùng tối đa 50% giá trị đơn khi thanh toán</Text>
+            <Text style={styles.heroSub}>1 Xu = 1đ · Dùng tối đa {state.settings.maxCoinPercent}% giá trị đơn khi thanh toán</Text>
           </View>
 
           <View style={styles.block}>
             <Text style={styles.title}>Điểm danh nhận Xu mỗi ngày</Text>
             <View style={styles.days}>
-              {REWARDS.map((r, i) => {
+              {rewards.map((r, i) => {
                 const claimed = i < todayIndex || (i === todayIndex && done);
                 const isToday = i === todayIndex;
                 return (

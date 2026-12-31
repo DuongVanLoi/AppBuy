@@ -15,11 +15,11 @@ const num = (s: string) => Number(s.replace(/[^\d]/g, ''));
 export function voucherTitle(v: Pick<Voucher, 'type' | 'value' | 'maxDiscount' | 'minOrder'>): string {
   if (v.type === 'freeship') return `Giảm ${k(v.value)} phí vận chuyển`;
   if (v.type === 'percent') return `Giảm ${v.value}%${v.maxDiscount ? ` tối đa ${k(v.maxDiscount)}` : ''}`;
-  return `Giảm ${k(v.value)} đơn từ ${k(v.minOrder)}`;
+  return `Giảm ${k(v.value)}${v.minOrder ? ` đơn từ ${k(v.minOrder)}` : ''}`;
 }
 
-/** Khuyến mãi của shop: voucher + combo "mua nhiều giảm giá". */
-export function PromosPanel({ shopId }: { shopId: string }) {
+/** Khuyến mãi của shop: voucher + combo "mua nhiều giảm giá". Không có shopId: voucher toàn sàn (quản trị viên). */
+export function PromosPanel({ shopId }: { shopId?: string }) {
   const { dispatch, catalog } = useStore();
   const vouchers = catalog.vouchers.filter((v) => v.shopId === shopId);
   const deals = catalog.deals.filter((d) => d.shopId === shopId).sort((a, b) => a.minQty - b.minQty);
@@ -69,12 +69,13 @@ export function PromosPanel({ shopId }: { shopId: string }) {
     <View>
       <View style={styles.block}>
         <View style={styles.head}>
-          <Text style={styles.title}>Mã giảm giá của shop</Text>
+          <Text style={styles.title}>{shopId ? 'Mã giảm giá của shop' : 'Voucher toàn sàn'}</Text>
           <Pressable onPress={() => setOpen(!open)} hitSlop={8}>
             <Text style={styles.link}>{open ? 'Đóng' : '+ Tạo mã'}</Text>
           </Pressable>
         </View>
 
+        {shopId ? null : <Text style={styles.muted}>Dùng được ở mọi shop. Số tiền giảm do sàn chịu và được bù lại cho shop khi đối soát. Mỗi khách dùng một lần.</Text>}
         {open ? (
           <View style={styles.form}>
             <View style={styles.chips}>
@@ -113,7 +114,7 @@ export function PromosPanel({ shopId }: { shopId: string }) {
           </View>
         ) : null}
 
-        {vouchers.length === 0 ? <Text style={styles.muted}>Shop chưa có mã giảm giá nào.</Text> : null}
+        {vouchers.length === 0 ? <Text style={styles.muted}>Chưa có mã giảm giá nào.</Text> : null}
         {vouchers.map((v) => (
           <View key={v.id} style={styles.voucher}>
             <View style={styles.vLeft}>
@@ -135,6 +136,7 @@ export function PromosPanel({ shopId }: { shopId: string }) {
         ))}
       </View>
 
+      {shopId ? (
       <View style={styles.block}>
         <Text style={styles.title}>Combo mua nhiều giảm giá</Text>
         <Text style={styles.muted}>Áp dụng cho mọi sản phẩm của shop trong cùng một đơn. Hệ thống tự chọn mức giảm cao nhất khách đạt được.</Text>
@@ -169,6 +171,7 @@ export function PromosPanel({ shopId }: { shopId: string }) {
           style={{ marginTop: 8 }}
         />
       </View>
+      ) : null}
     </View>
   );
 }

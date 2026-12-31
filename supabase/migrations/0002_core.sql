@@ -68,6 +68,7 @@ begin
   if p_user is null then return; end if;
   insert into notifications (user_id, kind, title, body, order_id, shop_id) values (p_user, p_kind, p_title, p_body, p_order, p_shop);
   perform private.ping(p_user);
+  perform private.push(p_user, p_title, p_body, jsonb_build_object('orderId', p_order, 'shopId', p_shop));
 end $$;
 
 /* Những tài khoản quản lý shop (chủ shop, hoặc các quản trị viên với shop của sàn). */
@@ -93,14 +94,17 @@ end $$;
 
 /* ---------- Tài khoản ---------- */
 
+create or replace function private.phone_hash(p text) returns bytea language sql immutable as
+$$ select sha256(convert_to('vhfresh:' || p, 'UTF8')) $$;
+
 create or replace function private.new_profile(p_id uuid, p_phone text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_phone text := regexp_replace(coalesce(p_phone, ''), '^\+?84', '0');
 begin
   loop
     begin
-      insert into profiles (id, phone, referral_code)
-      values (p_id, nullif(v_phone, ''), 'VH' || upper(substr(md5(gen_random_uuid()::text), 1, 6)));
+      insert into profiles (id, phone, referral_code, returning_user)
+      values (p_id, nullif(v_phone, ''), 'VH' || upper(substr(md5(gen_random_uuid()::text), 1, 6)), exists (select 1 from private.deleted_phones where hash = private.phone_hash(v_phone)));
       exit;
     exception when unique_violation then
       if exists (select 1 from profiles where id = p_id) then exit; end if; -- trùng mã giới thiệu thì thử lại
@@ -164,6 +168,7 @@ create or replace function private.usable_vouchers(p_user uuid) returns setof pu
     and (v.user_id is null or v.user_id = p_user)
     and (p_user is null or (select count(*) from voucher_uses u where u.voucher_id = v.id and u.user_id = p_user) < v.per_user_limit)
     and (not v.first_order_only or p_user is null or not exists (select 1 from orders o where o.buyer_id = p_user and o.status <> 'cancelled'))
+    and (not v.first_order_only or not coalesce((select returning_user from profiles where id = p_user), false))
 $$;
 
 create or replace function private.use_voucher(p_voucher text, p_user uuid, p_request uuid, p_order text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
@@ -182,7 +187,7 @@ create or replace function private.order_json(o public.orders) returns jsonb lan
     'discount', o.discount, 'dealDiscount', nullif(o.deal_discount, 0), 'coinsUsed', o.coins_used, 'total', o.total, 'status', o.status,
     'payment', o.payment, 'shippingMethod', o.shipping_method, 'address', o.address, 'note', o.note, 'timeline', o.timeline,
     'reviewed', o.reviewed, 'shopRated', o.shop_rated, 'returnRequest', o.return_request, 'cancel', o.cancel, 'tracking', o.tracking,
-    'refundedToWallet', o.refunded_to_wallet, 'subscriptionId', o.subscription_id, 'invoice', o.invoice, 'createdAt', private.ms(o.created_at)))
+    'refundedToWallet', o.refunded_to_wallet, 'payCode', o.pay_code, 'paidAt', private.ms(o.paid_at), 'subscriptionId', o.subscription_id, 'invoice', o.invoice, 'createdAt', private.ms(o.created_at)))
 $$;
 
 create or replace function private.timeline_add(p jsonb, p_status text) returns jsonb language sql stable as
@@ -207,7 +212,7 @@ declare
   calc jsonb := '[]';   -- kết quả tính của từng shop
   c jsonb;
   t_sub int := 0; t_ship int := 0; t_deal int := 0; t_shop int := 0; v_platform int := 0;
-  v_before int; v_coins int := 0; v_left int; v_share int; v_disc int; v_oc int; v_total int; v_sum int := 0;
+  v_before int; v_coins int := 0; v_left int; v_share int; v_disc int; v_oc int; v_total int; v_sum int := 0; v_code text;
   ids text[] := '{}';
 begin
   if v_request is null then raise exception 'Thiếu mã yêu cầu.'; end if;
@@ -215,12 +220,15 @@ begin
   select * into prof from profiles where id = me for update;
 
   -- Bấm hai lần hoặc mạng chập chờn: trả lại đơn đã tạo
-  select array_agg(id), sum(total) into ids, v_sum from orders where buyer_id = me and request_id = v_request;
-  if ids is not null then return jsonb_build_object('orderIds', to_jsonb(ids), 'total', v_sum); end if;
+  select array_agg(id), sum(total), max(pay_code) into ids, v_sum, v_code from orders where buyer_id = me and request_id = v_request;
+  if ids is not null then return jsonb_strip_nulls(jsonb_build_object('orderIds', to_jsonb(ids), 'total', v_sum, 'payCode', v_code)); end if;
   ids := '{}'; v_sum := 0;
 
   select * into cfg from app_settings;
-  if v_payment is null or v_payment not in ('cod', 'wallet') then raise exception 'Phương thức thanh toán này chưa được hỗ trợ.'; end if;
+  if v_payment is null or v_payment not in ('cod', 'wallet', 'bank') or (v_payment = 'bank' and cfg.bank is null) then raise exception 'Phương thức thanh toán này chưa được hỗ trợ.'; end if;
+  if v_payment = 'bank' and (select count(distinct pay_code) from orders where buyer_id = me and status = 'pending' and payment = 'bank' and paid_at is null) >= 3 then
+    raise exception 'Bạn đang có 3 lần đặt chưa chuyển khoản. Hãy thanh toán hoặc hủy bớt trước.';
+  end if;
   select * into addr from addresses where id = p->>'addressId' and user_id = me;
   if not found then raise exception 'Vui lòng chọn địa chỉ nhận hàng.'; end if;
   v_addr := jsonb_build_object('id', addr.id, 'name', addr.name, 'phone', addr.phone, 'detail', addr.detail, 'ward', addr.ward, 'district', addr.district, 'province', addr.province, 'isDefault', addr.is_default);
@@ -301,6 +309,10 @@ begin
   end if;
   if v_payment = 'wallet' and prof.wallet < v_before - v_coins then raise exception 'Số dư ví không đủ.'; end if;
 
+  if v_payment = 'bank' and v_before - v_coins > 0 then
+    v_code := 'VHF' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
+    insert into bank_payments (code, user_id) values (v_code, me);
+  end if;
   v_left := v_coins;
   for c in select * from jsonb_array_elements(calc) loop
     v_sub := (c->>'sub')::int; v_ship := (c->>'ship')::int; v_deal := (c->>'deal')::int; v_shop_disc := (c->>'shopDisc')::int;
@@ -310,19 +322,30 @@ begin
     v_left := v_left - v_oc;
     v_total := v_sub + v_ship - v_disc - v_oc;
     v_id := private.new_order_id();
-    insert into orders (id, request_id, buyer_id, shop_id, items, subtotal, shipping_fee, discount, deal_discount, coins_used, total, payment, shipping_method, address, note, invoice, timeline)
+    insert into orders (id, request_id, buyer_id, shop_id, items, subtotal, shipping_fee, discount, deal_discount, coins_used, total, payment, pay_code, paid_at, platform_discount, commission_percent, shipping_method, address, note, invoice, timeline)
     values (v_id, v_request, me, c->>'shopId', c->'items', v_sub, v_ship, v_disc, v_deal, v_oc, v_total, v_payment,
+      case when v_total > 0 then v_code end, case when v_payment = 'wallet' or (v_payment = 'bank' and v_total = 0) then now() end,
+      greatest(0, v_disc - v_deal - v_shop_disc), cfg.commission_percent,
       case c->>'method' when 'express' then 'Hỏa tốc' when 'saving' then 'Tiết kiệm' else 'Nhanh' end, v_addr, c->>'note', v_inv, private.timeline_add('[]', 'pending'));
     if c->>'shopVoucher' is not null then perform private.use_voucher(c->>'shopVoucher', me, v_request, v_id); end if;
     if v_payment = 'wallet' then perform private.add_wallet(me, -v_total, 'Thanh toán đơn ' || v_id, v_id); end if;
     perform private.add_coins(me, -v_oc, 'Dùng xu cho đơn ' || v_id);
+    if v_code is not null and v_total > 0 then
+      -- Shop chỉ thấy đơn sau khi sàn xác nhận đã nhận tiền
+      perform private.notify(me, 'order', 'Chờ chuyển khoản', 'Đơn ' || v_id || ' cần được chuyển khoản trong ' || cfg.bank_expire_hours || ' giờ. Nội dung chuyển khoản: ' || v_code || '.', v_id);
+      ids := ids || v_id; v_sum := v_sum + v_total;
+      continue;
+    end if;
     perform private.notify(me, 'order', 'Đặt hàng thành công', 'Đơn hàng ' || v_id || ' đang chờ người bán xác nhận.', v_id);
     perform private.notify(m, 'order', 'Shop có đơn mới', 'Đơn ' || v_id || ' trị giá ' || private.vnd(v_total) || ' đang chờ bạn xác nhận.', v_id, c->>'shopId') from private.managers(c->>'shopId') m;
     ids := ids || v_id; v_sum := v_sum + v_total;
   end loop;
   if v_platform > 0 then perform private.use_voucher(pv.id, me, v_request, null); end if;
   if v_inv is not null then update profiles set invoice_info = v_inv where id = me; end if;
-  return jsonb_build_object('orderIds', to_jsonb(ids), 'total', v_sum);
+  if v_code is not null then
+    perform private.notify(a.id, 'system', 'Chờ nhận chuyển khoản', 'Mã ' || v_code || ', số tiền ' || private.vnd(v_sum) || '. Kiểm tra tài khoản ngân hàng rồi xác nhận.') from profiles a where a.is_admin;
+  end if;
+  return jsonb_strip_nulls(jsonb_build_object('orderIds', to_jsonb(ids), 'total', v_sum, 'payCode', v_code));
 end $$;
 
 /* Cộng lại kho (và suất Flash Sale) khi hủy hoặc trả hàng. */
@@ -336,17 +359,24 @@ begin
 end $$;
 
 create or replace function public.cancel_order(p_id text, p_reason text, p_as text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare me uuid := private.me(); o orders;
+begin
+  select * into o from orders where id = p_id for update;
+  if not found or not coalesce((p_as = 'seller' and private.manages(o.shop_id)) or (p_as = 'buyer' and o.buyer_id = me), false) then raise exception 'Không tìm thấy đơn hàng.'; end if;
+  perform private.do_cancel(p_id, p_as, p_reason);
+end $$;
+
+/* Hủy đơn, không kiểm tra người gọi. p_as: buyer, seller, system. */
+create or replace function private.do_cancel(p_id text, p_as text, p_reason text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
 declare
-  me uuid := private.me();
   o orders;
   v_reason text := coalesce(private.clean(p_reason, 200), 'Không còn nhu cầu');
   v_refund int;
 begin
   select * into o from orders where id = p_id for update;
-  if not found or not ((p_as = 'seller' and private.manages(o.shop_id)) or (p_as = 'buyer' and o.buyer_id = me)) then raise exception 'Không tìm thấy đơn hàng.'; end if;
-  if o.status not in ('pending', 'packing') then raise exception 'Đơn đã giao cho vận chuyển nên không hủy được.'; end if;
+  if not found or o.status not in ('pending', 'packing') then raise exception 'Đơn đã giao cho vận chuyển nên không hủy được.'; end if;
   perform 1 from profiles where id = o.buyer_id for update;
-  v_refund := case when o.payment = 'wallet' then o.total end;
+  v_refund := case when o.paid_at is not null then o.total end; -- đơn trả trước: tiền về ví
   update orders set status = 'cancelled', cancel = jsonb_build_object('by', p_as, 'reason', v_reason), refunded_to_wallet = v_refund,
     timeline = private.timeline_add(timeline, 'cancelled') where id = o.id;
   perform private.restock(o);
@@ -361,9 +391,9 @@ begin
   )
   update vouchers v set used = greatest(0, used - 1) from gone where v.id = gone.voucher_id;
 
-  perform private.notify(o.buyer_id, 'order', case p_as when 'seller' then 'Người bán đã hủy đơn' else 'Đã hủy đơn hàng' end,
+  perform private.notify(o.buyer_id, 'order', case p_as when 'seller' then 'Người bán đã hủy đơn' when 'system' then 'Đơn hàng đã hết hạn' else 'Đã hủy đơn hàng' end,
     'Đơn ' || o.id || ' đã bị hủy. Lý do: ' || v_reason || '.' || case when v_refund > 0 then ' Đã hoàn ' || private.vnd(v_refund) || ' vào Ví VHFresh Pay.' else '' end, o.id);
-  if p_as = 'buyer' then
+  if p_as = 'buyer' and (o.payment <> 'bank' or o.paid_at is not null) then
     perform private.notify(m, 'order', 'Khách đã hủy đơn', 'Đơn ' || o.id || ' đã bị khách hủy. Lý do: ' || v_reason || '.', o.id, o.shop_id) from private.managers(o.shop_id) m;
   end if;
 end $$;
@@ -401,6 +431,7 @@ begin
   if o.status = p_status then return; end if;
   if (o.status, p_status) in (('pending', 'packing'), ('packing', 'shipping')) then
     perform private.need_shop(o.shop_id);
+    if o.payment = 'bank' and o.paid_at is null then raise exception 'Đơn này chưa được thanh toán.'; end if;
   elsif (o.status, p_status) = ('shipping', 'delivered') then
     -- Chỉ người mua bấm "Đã nhận được hàng", để shop không tự xác nhận thay khách
     if o.buyer_id is distinct from me then raise exception 'Chờ người mua xác nhận đã nhận hàng.'; end if;
@@ -429,6 +460,7 @@ begin
   select * into o from orders where id = p_id and buyer_id = me for update;
   if not found then raise exception 'Không tìm thấy đơn hàng.'; end if;
   if o.status <> 'delivered' then raise exception 'Chỉ trả hàng được với đơn đã giao.'; end if;
+  if o.settled_at is not null then raise exception 'Đơn này đã quá hạn trả hàng.'; end if;
   if o.return_request is not null then raise exception 'Đơn này đã gửi yêu cầu trả hàng.'; end if;
   if o.delivered_at < now() - make_interval(days => v_days) then raise exception 'Đã quá % ngày kể từ khi nhận hàng.', v_days; end if;
   update orders set return_request = jsonb_strip_nulls(jsonb_build_object('reason', coalesce(private.clean(p_reason, 200), 'Khác'), 'note', private.clean(p_note, 1000),
@@ -451,7 +483,7 @@ begin
   end if;
   select * into buyer from profiles where id = o.buyer_id for update;
   -- Đơn COD: tiền do shop thu nên shop hoàn trực tiếp. Không cộng ví, nếu không sẽ sinh ra tiền không có thật.
-  v_wallet := case when o.payment = 'wallet' then o.total end;
+  v_wallet := case when o.paid_at is not null then o.total end;
   update orders set status = 'returned', return_request = return_request || '{"status":"approved"}', timeline = private.timeline_add(timeline, 'returned'), refunded_to_wallet = v_wallet where id = o.id;
   perform private.restock(o);
   for it in select x from jsonb_array_elements(o.items) x order by x->>'productId' loop
@@ -508,7 +540,7 @@ begin
   select id into v_ref from profiles where referral_code = upper(btrim(p_code));
   if not found then raise exception 'Mã giới thiệu không tồn tại.'; end if;
   if v_ref = me then raise exception 'Bạn không thể nhập mã của chính mình.'; end if;
-  if exists (select 1 from orders where buyer_id = me) then raise exception 'Mã giới thiệu chỉ áp dụng cho tài khoản chưa đặt đơn nào.'; end if;
+  if exists (select 1 from orders where buyer_id = me) or (select returning_user from profiles where id = me) then raise exception 'Mã giới thiệu chỉ áp dụng cho tài khoản chưa đặt đơn nào.'; end if;
   update profiles set referred_by = v_ref where id = me and referred_by is null;
   if not found then raise exception 'Bạn đã nhập mã giới thiệu rồi.'; end if;
 end $$;
@@ -554,10 +586,11 @@ begin
   v_ship := case when v_sub >= cfg.freeship_threshold then 0 else private.zone_fee('fast', sh.location, ad.province) end;
   v_disc := round(v_sub * cfg.subscription_discount / 100);
   v_id := private.new_order_id();
-  insert into orders (id, request_id, buyer_id, shop_id, items, subtotal, shipping_fee, discount, total, payment, shipping_method, address, note, subscription_id, timeline)
+  insert into orders (id, request_id, buyer_id, shop_id, items, subtotal, shipping_fee, discount, total, platform_discount, commission_percent, payment, shipping_method, address, note, subscription_id, timeline)
   values (v_id, gen_random_uuid(), s.user_id, sh.id,
     jsonb_build_array(jsonb_build_object('productId', pr.id, 'variantId', va.id, 'name', pr.name, 'variantName', va.name, 'image', coalesce(pr.images[1], ''), 'price', va.price, 'qty', s.qty)),
-    v_sub, v_ship, v_disc, v_sub + v_ship - v_disc, 'cod', 'Nhanh',
+    v_sub, v_ship, v_disc, v_sub + v_ship - v_disc,
+    v_disc, cfg.commission_percent, 'cod', 'Nhanh',
     jsonb_build_object('id', ad.id, 'name', ad.name, 'phone', ad.phone, 'detail', ad.detail, 'ward', ad.ward, 'district', ad.district, 'province', ad.province, 'isDefault', ad.is_default),
     'Đơn mua định kỳ', s.id, private.timeline_add('[]', 'pending'));
   update subscriptions set order_ids = v_id || order_ids where id = s.id;
@@ -630,6 +663,7 @@ begin
       raise warning 'Tự hoàn tất đơn % lỗi: %', r.id, sqlerrm;
     end;
   end loop;
+  perform private.run_money_jobs();
   for r in delete from flash_reminders f using products p where p.id = f.product_id and f.starts_at <= now() returning f.user_id, p.name loop
     perform private.notify(r.user_id, 'promo', '⚡ Flash Sale đã bắt đầu', r.name || ' đang giảm giá. Số lượng có hạn!');
   end loop;

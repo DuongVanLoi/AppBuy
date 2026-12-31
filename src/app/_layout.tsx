@@ -6,11 +6,12 @@ import {
   useFonts,
 } from '@expo-google-fonts/be-vietnam-pro';
 import { Lora_600SemiBold, Lora_600SemiBold_Italic } from '@expo-google-fonts/lora';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ActivityIndicator, useColorScheme, View } from 'react-native';
 
+import { listenPush } from '../backend/push';
 import { AppStoreProvider, useStore } from '../store/AppStore';
 import { applyScheme, colors, fonts, type Scheme } from '../theme';
 
@@ -52,6 +53,7 @@ function ThemeGate() {
 }
 
 function AppStack({ scheme }: { scheme: Scheme }) {
+  useEffect(() => listenPush((to) => router.push(to)), []);
   const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
   return (
     <ThemeProvider value={{ ...base, colors: { ...base.colors, background: colors.bg, card: colors.surface, text: colors.ink, border: colors.line, primary: colors.green700 } }}>
@@ -73,6 +75,10 @@ function AppStack({ scheme }: { scheme: Scheme }) {
         <Stack.Screen name="search" options={{ headerShown: false }} />
         <Stack.Screen name="cart" options={{ title: 'Giỏ hàng' }} />
         <Stack.Screen name="checkout" options={{ title: 'Thanh toán' }} />
+        <Stack.Screen name="pay/[code]" options={{ title: 'Chuyển khoản' }} />
+        <Stack.Screen name="terms" options={{ title: 'Điều khoản sử dụng' }} />
+        <Stack.Screen name="privacy" options={{ title: 'Chính sách bảo mật' }} />
+        <Stack.Screen name="delete-account" options={{ title: 'Xóa tài khoản' }} />
         <Stack.Screen name="order-success" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen name="orders" options={{ title: 'Đơn mua' }} />
         <Stack.Screen name="order/[id]" options={{ title: 'Thông tin đơn hàng' }} />

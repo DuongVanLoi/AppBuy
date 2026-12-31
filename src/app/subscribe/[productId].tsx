@@ -7,7 +7,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Empty } from '../../components/ui';
 import { unitPrice } from '../../data/catalog';
 import type { Subscription } from '../../data/types';
-import { SUBSCRIPTION_DISCOUNT, useStore } from '../../store/AppStore';
+import { useStore } from '../../store/AppStore';
 import { colors, fonts, themed } from '../../theme';
 import { uid, vnd } from '../../utils/format';
 
@@ -37,7 +37,7 @@ export default function SubscribeScreen() {
   const variant = product.variants.find((v) => v.id === variantId) ?? product.variants[0];
   const price = unitPrice(product, variant);
   const subtotal = price * qty;
-  const saving = Math.round((subtotal * SUBSCRIPTION_DISCOUNT) / 100);
+  const saving = Math.round((subtotal * state.settings.subscriptionDiscount) / 100);
   const existing = state.subscriptions.find((s) => s.productId === product.id && s.variantId === variant.id);
   const firstAt = new Date(catalog.now + startIn * DAY);
   if (startIn > 0) firstAt.setHours(8, 0, 0, 0);
@@ -113,7 +113,7 @@ export default function SubscribeScreen() {
 
       <View style={styles.card}>
         <Row label="Tạm tính mỗi đơn" value={vnd(subtotal)} />
-        <Row label={`Giảm mua định kỳ ${SUBSCRIPTION_DISCOUNT}%`} value={`-${vnd(saving)}`} green />
+        <Row label={`Giảm mua định kỳ ${state.settings.subscriptionDiscount}%`} value={`-${vnd(saving)}`} green />
         <Row label="Thanh toán" value="Khi nhận hàng (COD)" />
         <Row label="Giao tới" value={address ? `${address.name} · ${address.province}` : 'Chưa có địa chỉ'} />
         <Text style={styles.muted}>

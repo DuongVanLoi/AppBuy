@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { isRemote, uuid } from "../backend/client";
 import { Button, Empty, Tag } from "../components/ui";
-import { bestDeal, FREESHIP_THRESHOLD, shippingMethods, unitPrice, voucherDiscount } from "../data/catalog";
+import { bestDeal, shippingMethods, unitPrice, voucherDiscount } from "../data/catalog";
 import { addressLine, ZONE_LABEL, zoneFee } from "../data/regions";
 import { EMPTY_INVOICE, invoiceError, InvoiceForm } from "../components/InvoiceForm";
 import { PAYMENTS } from "../data/payments";
@@ -69,7 +69,7 @@ export default function CheckoutScreen() {
       });
       const method =
         options.find((m) => m.id === (shipping[shopId] ?? "fast") && m.available) ?? options.find((m) => m.id === "fast")!;
-      const shippingFee = subtotal >= FREESHIP_THRESHOLD ? 0 : method.fee;
+      const shippingFee = subtotal >= state.settings.freeshipThreshold ? 0 : method.fee;
       // Combo mua nhiều: giảm theo % trên tiền hàng của shop
       const qty = items.reduce((s, l) => s + l.qty, 0);
       const deal = bestDeal(deals, shopId, qty);
@@ -93,7 +93,7 @@ export default function CheckoutScreen() {
         dealDiscount,
       };
     });
-  }, [selected, shipping, deals, vouchers, getShop, address]);
+  }, [selected, shipping, deals, vouchers, getShop, address, state.settings.freeshipThreshold]);
 
   const merchandise = groups.reduce((s, g) => s + g.subtotal, 0);
   const shippingTotal = groups.reduce((s, g) => s + g.shippingFee, 0);
@@ -111,10 +111,10 @@ export default function CheckoutScreen() {
     0,
     merchandise + shippingTotal - dealTotal - shopDiscountTotal - platformDiscount,
   );
-  // 1 xu = 1đ, dùng tối đa 50% giá trị đơn
-  const coinsUsed = useCoins
-    ? Math.min(state.coins, Math.floor(beforeCoins / 2))
-    : 0;
+  // 1 xu = 1đ, dùng tối đa maxCoinPercent giá trị đơn
+  const { maxCoinPercent, bank } = state.settings;
+  const coinsMax = Math.min(state.coins, Math.floor((beforeCoins * maxCoinPercent) / 100));
+  const coinsUsed = useCoins ? coinsMax : 0;
   const total = beforeCoins - coinsUsed;
   const outOfStock = selected.filter((l) => l.qty > l.variant.stock);
   const walletShort = payment === "wallet" && state.wallet < total;
@@ -132,11 +132,16 @@ export default function CheckoutScreen() {
     );
   }
 
+  const finish = (sum: number, count: number, payCode?: string) =>
+    payCode
+      ? router.replace({ pathname: "/pay/[code]", params: { code: payCode } })
+      : router.replace({ pathname: "/order-success", params: { total: String(sum), count: String(count), payment } });
+
   const placeRemote = async (inv: Order["invoice"]) => {
     setError("");
     setPlacing(true);
     try {
-      const done = await callServer<{ orderIds: string[]; total: number }>("place_order", {
+      const done = await callServer<{ orderIds: string[]; total: number; payCode?: string }>("place_order", {
         p: {
           requestId,
           addressId: address.id,
@@ -153,10 +158,7 @@ export default function CheckoutScreen() {
           })),
         },
       });
-      router.replace({
-        pathname: "/order-success",
-        params: { total: String(done.total), count: String(done.orderIds.length), payment },
-      });
+      finish(done.total, done.orderIds.length, done.payCode);
       dispatch({ type: "cart/remove", keys: selected.map((l) => l.key) });
     } catch (e) {
       setError((e as Error).message);
@@ -190,6 +192,7 @@ export default function CheckoutScreen() {
     const now = Date.now();
     const base = merchandise - dealTotal - shopDiscountTotal || 1;
     let coinsLeft = coinsUsed;
+    const payCode = payment === "bank" && total > 0 ? uid("VHF") : undefined;
     const orders: Order[] = groups.map((g) => {
       const share = Math.round(
         (platformDiscount * (g.subtotal - g.dealDiscount - g.shopDiscount)) / base,
@@ -220,6 +223,9 @@ export default function CheckoutScreen() {
         coinsUsed: orderCoins,
         status: "pending",
         payment,
+        payCode,
+        paidAt: payment === "cod" || payCode ? undefined : now,
+        platformDiscount: share,
         shippingMethod: g.method.name,
         address,
         note: notes[g.shopId],
@@ -234,15 +240,12 @@ export default function CheckoutScreen() {
       purchasedKeys: selected.map((l) => l.key),
       coinsUsed,
     });
-    router.replace({
-      pathname: "/order-success",
-      params: { total: String(total), count: String(orders.length), payment },
-    });
+    finish(total, orders.length, payCode);
   };
 
   const platformOptions = vouchers.filter((v) => !v.shopId);
-  // Chưa nối cổng thanh toán nên bản thật chỉ nhận COD và số dư ví
-  const payments = isRemote ? PAYMENTS.filter((p) => p.id === "cod" || p.id === "wallet") : PAYMENTS;
+  // Chưa nối cổng thanh toán nên bản thật chỉ nhận COD, số dư ví và chuyển khoản (khi sàn đã khai báo tài khoản)
+  const payments = PAYMENTS.filter((p) => (p.id === "bank" ? bank : !isRemote || p.id === "cod" || p.id === "wallet"));
   const pay = PAYMENTS.find((p) => p.id === payment)!;
 
   return (
@@ -409,7 +412,7 @@ export default function CheckoutScreen() {
             </Text>
             <Text style={[styles.lineLabel, { fontSize: 11 }]}>
               {state.coins > 0
-                ? `Trừ ${vnd(Math.min(state.coins, Math.floor(beforeCoins / 2)))} (tối đa 50% đơn)`
+                ? `Trừ ${vnd(coinsMax)} (tối đa ${maxCoinPercent}% đơn)`
                 : "Điểm danh hằng ngày để nhận Xu"}
             </Text>
           </View>
@@ -499,8 +502,11 @@ export default function CheckoutScreen() {
           </Text>
         ) : null}
         <Text style={styles.terms}>
-          Nhấn “Đặt hàng” đồng nghĩa với việc bạn đồng ý tuân theo Điều khoản
-          VHFresh.
+          Nhấn “Đặt hàng” đồng nghĩa với việc bạn đồng ý tuân theo{" "}
+          <Text style={{ color: colors.green700 }} onPress={() => router.push("/terms")}>
+            Điều khoản VHFresh
+          </Text>
+          .
         </Text>
       </ScrollView>
 
@@ -611,7 +617,8 @@ export default function CheckoutScreen() {
                         </Text>
                       ) : p.note ? (
                         <Text style={styles.optionNote}>
-                          {p.note} (bản demo coi như đã thanh toán)
+                          {p.note}
+                          {isRemote || p.id === "bank" ? "" : " (bản demo coi như đã thanh toán)"}
                         </Text>
                       ) : null}
                     </View>

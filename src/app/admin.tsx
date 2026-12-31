@@ -2,21 +2,25 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { isRemote } from '../backend/client';
-import { Badge, Button, Empty } from '../components/ui';
+import { MoneyPanel } from '../components/admin/MoneyPanel';
+import { SettingsPanel } from '../components/admin/SettingsPanel';
+import { PromosPanel } from '../components/seller/PromosPanel';
+import { Badge, Empty } from '../components/ui';
 import { minPrice } from '../data/catalog';
-import { useStore } from '../store/AppStore';
+import { reviewKey, useStore } from '../store/AppStore';
 import { colors, fonts, themed } from '../theme';
+import { allPayouts, pendingPayments } from '../utils/finance';
 import { formatDate, vnd } from '../utils/format';
 
-type Tab = 'overview' | 'shops' | 'products' | 'reports';
-const COMMISSION = 0.05; // phí sàn giả định 5% doanh số đơn đã giao
+type Tab = 'overview' | 'shops' | 'products' | 'reports' | 'money' | 'vouchers' | 'settings';
 
 export default function AdminScreen() {
   const { state, dispatch, catalog } = useStore();
   const [tab, setTab] = useState<Tab>('overview');
+  const { commissionPercent } = state.settings;
 
   // Máy chủ cũng tự kiểm tra quyền ở từng thao tác; chỗ này chỉ để không hiện trang trống
   if (isRemote && !state.user?.isAdmin) return <Empty icon="lock-closed-outline" title="Chỉ quản trị viên mới vào được trang này" />;
@@ -28,16 +32,22 @@ export default function AdminScreen() {
 
   const delivered = orders.filter((o) => o.status === 'delivered');
   const gmv = delivered.reduce((s, o) => s + o.total, 0);
+  // Shop của sàn không trả phí cho chính sàn; dữ liệu mẫu thì tính mọi shop
+  const feeBase = delivered.filter((o) => !isRemote || catalog.getShop(o.shopId)?.ownerId).reduce((s, o) => s + o.total, 0);
   const byShop = new Map<string, number>();
   for (const o of delivered) byShop.set(o.shopId, (byShop.get(o.shopId) ?? 0) + o.total);
   const topShops = [...byShop.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   const allShops = [...state.customShops, ...catalog.shops.filter((s) => !s.ownerId)];
 
+  const moneyJobs = pendingPayments(state).filter((p) => p.due > 0).length + allPayouts(state).filter((p) => p.status === 'pending').length;
   const TABS: [Tab, string, number][] = [
     ['overview', 'Tổng quan', 0],
+    ['money', 'Tiền', moneyJobs],
     ['shops', 'Duyệt shop', pendingShops.length],
     ['products', 'Duyệt sản phẩm', pendingProducts.length],
     ['reports', 'Báo cáo vi phạm', openReports.length],
+    ['vouchers', 'Voucher sàn', 0],
+    ['settings', 'Cài đặt', 0],
   ];
 
   return (
@@ -64,11 +74,11 @@ export default function AdminScreen() {
           <>
             <View style={styles.tiles}>
               <Tile label="GMV (đơn đã giao)" value={vnd(gmv)} />
-              <Tile label="Phí sàn ước tính (5%)" value={vnd(Math.round(gmv * COMMISSION))} />
+              <Tile label={`Phí sàn ước tính (${commissionPercent}%)`} value={vnd(Math.round((feeBase * commissionPercent) / 100))} />
               <Tile label="Tổng đơn" value={String(orders.length)} />
               <Tile label="Shop đang hoạt động" value={String(catalog.shops.length)} />
               <Tile label="Sản phẩm đang bán" value={String(catalog.products.length)} />
-              <Tile label="Việc cần xử lý" value={String(pendingShops.length + pendingProducts.length + openReports.length)} warn />
+              <Tile label="Việc cần xử lý" value={String(pendingShops.length + pendingProducts.length + openReports.length + moneyJobs)} warn />
             </View>
             <View style={styles.block}>
               <Text style={styles.title}>Shop có doanh số cao nhất</Text>
@@ -83,7 +93,6 @@ export default function AdminScreen() {
                 </View>
               ))}
             </View>
-            {isRemote ? <WalletAdjust /> : null}
             <View style={styles.block}>
               <Text style={styles.title}>Tất cả shop</Text>
               {allShops.map((s) => {
@@ -166,22 +175,28 @@ export default function AdminScreen() {
           )
         ) : null}
 
+        {tab === 'money' ? <MoneyPanel /> : null}
+        {tab === 'vouchers' ? <PromosPanel /> : null}
+        {tab === 'settings' ? <SettingsPanel /> : null}
+
         {tab === 'reports' ? (
           state.reports.length === 0 ? (
             <Nothing text="Chưa có báo cáo vi phạm nào." />
           ) : (
             state.reports.map((r) => {
-              const product = r.target === 'product' ? catalog.getProduct(r.targetId) : undefined;
+              const reviewed = r.target === 'review' ? catalog.all.flatMap((p) => p.reviews.map((v) => ({ p, v }))).find((x) => reviewKey(x.p.id, x.v) === r.targetId) : undefined;
+              const product = r.target === 'product' ? catalog.getProduct(r.targetId) : reviewed?.p;
               const shop = catalog.getShop(r.target === 'shop' ? r.targetId : (product?.shopId ?? ''));
               const open = !r.status || r.status === 'open';
               return (
                 <View key={r.id} style={[styles.block, !open && { opacity: 0.6 }]}>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
                     <Text style={styles.title} numberOfLines={1}>
-                      {r.target === 'product' ? `Sản phẩm: ${product?.name ?? r.targetId}` : `Shop: ${shop?.name ?? r.targetId}`}
+                      {r.target === 'product' ? `Sản phẩm: ${product?.name ?? r.targetId}` : r.target === 'review' ? `Đánh giá về ${product?.name ?? 'sản phẩm'}` : `Shop: ${shop?.name ?? r.targetId}`}
                     </Text>
                     <Text style={styles.muted}>{formatDate(r.at)}</Text>
                   </View>
+                  {r.target === 'review' ? <Text style={styles.body}>{reviewed ? `${reviewed.v.user}: “${reviewed.v.text || 'Không có nội dung'}”` : 'Đánh giá không còn hiển thị.'}</Text> : null}
                   <Text style={styles.body}>
                     Lý do: <Text style={{ fontFamily: fonts.semibold }}>{r.reason}</Text>
                     {r.note ? `\nGhi chú: ${r.note}` : ''}
@@ -192,7 +207,11 @@ export default function AdminScreen() {
                       {r.target === 'product' ? (
                         <ActionBtn text="Gỡ sản phẩm" danger onPress={() => dispatch({ type: 'admin/report', id: r.id, action: 'removeProduct' })} />
                       ) : null}
-                      <ActionBtn text="Khóa shop" danger onPress={() => dispatch({ type: 'admin/report', id: r.id, action: 'suspendShop' })} />
+                      {r.target === 'review' ? (
+                        <ActionBtn text="Gỡ đánh giá" danger onPress={() => dispatch({ type: 'admin/report', id: r.id, action: 'removeReview' })} />
+                      ) : (
+                        <ActionBtn text="Khóa shop" danger onPress={() => dispatch({ type: 'admin/report', id: r.id, action: 'suspendShop' })} />
+                      )}
                     </View>
                   ) : (
                     <Text style={styles.muted}>{r.status === 'dismissed' ? 'Đã bỏ qua' : 'Đã xử lý vi phạm'}</Text>
@@ -246,40 +265,6 @@ function ActionBtn({ text, onPress, primary, danger }: { text: string; onPress: 
   );
 }
 
-/** Cộng/trừ số dư ví của khách, dùng khi đã nhận hoặc đã chuyển tiền thật bên ngoài app. */
-function WalletAdjust() {
-  const { callServer } = useStore();
-  const [phone, setPhone] = useState('');
-  const [amount, setAmount] = useState('');
-  const [reason, setReason] = useState('');
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const value = /^-?\d+$/.test(amount.trim()) ? Number(amount) : 0;
-  const save = () => {
-    setBusy(true);
-    setMessage('');
-    callServer('admin_adjust_wallet', { p_phone: phone.trim(), p_amount: value, p_reason: reason.trim() })
-      .then(() => {
-        setMessage(`Đã ${value > 0 ? 'cộng' : 'trừ'} ${vnd(Math.abs(value))} cho ${phone.trim()}.`);
-        setAmount('');
-        setReason('');
-      })
-      .catch((e: Error) => setMessage(e.message))
-      .finally(() => setBusy(false));
-  };
-  return (
-    <View style={styles.block}>
-      <Text style={styles.title}>Điều chỉnh ví khách hàng</Text>
-      <Text style={styles.muted}>Chỉ cộng sau khi đã nhận được tiền thật. Nhập số âm để trừ khi khách rút tiền.</Text>
-      <TextInput value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="Số điện thoại khách" placeholderTextColor={colors.ink3} style={styles.input} />
-      <TextInput value={amount} onChangeText={setAmount} placeholder="Số tiền, VD 200000 hoặc -200000" placeholderTextColor={colors.ink3} style={styles.input} />
-      <TextInput value={reason} onChangeText={setReason} placeholder="Lý do (khách sẽ thấy)" placeholderTextColor={colors.ink3} style={styles.input} />
-      {message ? <Text style={styles.body}>{message}</Text> : null}
-      <Button title="Lưu điều chỉnh" onPress={save} loading={busy} disabled={!phone.trim() || !value || !reason.trim()} />
-    </View>
-  );
-}
-
 function Nothing({ text }: { text: string }) {
   return (
     <View style={{ alignItems: 'center', padding: 40, gap: 8 }}>
@@ -302,7 +287,6 @@ const styles = themed(() =>
   tileValue: { fontFamily: fonts.bold, fontSize: 17, color: colors.ink },
   block: { backgroundColor: colors.surface, padding: 12, marginTop: 10, gap: 8 },
   title: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink, flexShrink: 1 },
-  input: { borderWidth: 1, borderColor: colors.line, borderRadius: 8, paddingHorizontal: 12, height: 42, fontFamily: fonts.regular, color: colors.ink },
   body: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink2, lineHeight: 19 },
   muted: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },

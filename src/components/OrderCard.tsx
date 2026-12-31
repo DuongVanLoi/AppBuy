@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { Order, OrderStatus } from '../data/types';
 import { colors, fonts, themed } from '../theme';
+import { isUnpaid } from '../utils/finance';
 import { vnd } from '../utils/format';
 import { useCatalog } from '../store/AppStore';
 import { Tag } from './ui';
@@ -18,6 +19,9 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
   returned: 'Trả hàng',
 };
 
+/** Tên trạng thái của đơn; đơn chuyển khoản chưa nhận tiền thì ghi rõ. */
+export const orderLabel = (o: Order) => (o.status === 'pending' && isUnpaid(o) ? 'Chờ thanh toán' : STATUS_LABEL[o.status]);
+
 export function OrderCard({ order, actions }: { order: Order; actions?: React.ReactNode }) {
   const { getShop } = useCatalog();
   const shop = getShop(order.shopId);
@@ -30,7 +34,7 @@ export function OrderCard({ order, actions }: { order: Order; actions?: React.Re
         <Text style={styles.shop} numberOfLines={1}>
           {shop?.name}
         </Text>
-        <Text style={[styles.status, order.status === 'cancelled' && { color: colors.ink3 }]}>{STATUS_LABEL[order.status]}</Text>
+        <Text style={[styles.status, order.status === 'cancelled' && { color: colors.ink3 }]}>{orderLabel(order)}</Text>
       </View>
       <View style={styles.item}>
         <Image source={first.image} style={styles.img} contentFit="cover" />

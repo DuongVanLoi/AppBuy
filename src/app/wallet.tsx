@@ -4,6 +4,7 @@ import React from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { isRemote } from '../backend/client';
+import { PayoutBox } from '../components/PayoutBox';
 import { useStore } from '../store/AppStore';
 import { colors, fonts, themed } from '../theme';
 import { formatDate, vnd } from '../utils/format';
@@ -34,6 +35,7 @@ export default function WalletScreen() {
           <Text style={styles.demo}>Bản demo: nạp tiền chỉ cộng số dư giả lập, không trừ tiền thật.</Text>
           </>
           )}
+          {state.user ? <PayoutBox shopId={null} balance={state.wallet} /> : null}
           <Text style={styles.historyTitle}>Lịch sử giao dịch</Text>
         </View>
       }

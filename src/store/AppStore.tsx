@@ -3,9 +3,9 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { ActivityIndicator, AppState, Pressable, Text, View } from 'react-native';
 
 import { call, isRemote, supabase } from '../backend/client';
+import { registerPush, unregisterPush } from '../backend/push';
 import { EMPTY_MINE, fetchCatalog, fetchMine, isOptimistic, MOCK_ONLY, serverCall } from '../backend/sync';
 import {
-  FREESHIP_THRESHOLD,
   getVariant,
   listPrice,
   minPrice,
@@ -20,8 +20,10 @@ import {
   unitPrice,
 } from '../data/catalog';
 import { zoneFee } from '../data/regions';
+import { DEFAULT_SETTINGS } from '../data/settings';
 import type {
   Address,
+  BankAccount,
   CartItem,
   ChatMessage,
   CoinEntry,
@@ -32,12 +34,16 @@ import type {
   OrderItem,
   PriceWatch,
   OrderStatus,
+  PayoutRequest,
+  PendingPayment,
   Product,
   Question,
   Report,
   Review,
   Invoice,
+  Settings,
   Shop,
+  ShopFinance,
   ShopRating,
   Subscription,
   User,
@@ -45,6 +51,7 @@ import type {
   WalletEntry,
 } from '../data/types';
 import { colors } from '../theme';
+import { deliveredAt, isUnpaid, pendingPayments, settleAmount } from '../utils/finance';
 import { isLive, slotsFrom, slotStart } from '../utils/flash';
 import { uid } from '../utils/format';
 
@@ -113,6 +120,18 @@ export type State = {
   lastSpinDay: string | null;
   spins: { prize: string; at: number }[];
   themeMode: 'system' | 'light' | 'dark';
+  settings: Settings;
+  /** Tài khoản ngân hàng nhận tiền rút, các yêu cầu rút của mình, và tiền của shop mình (theo shop). */
+  bankAccount: BankAccount | null;
+  payouts: PayoutRequest[];
+  shopFinance: Record<string, ShopFinance>;
+  /** Việc về tiền của quản trị viên (máy chủ trả về; dữ liệu mẫu thì suy ra từ đơn, xem utils/finance). */
+  adminPayments: PendingPayment[];
+  adminPayouts: PayoutRequest[];
+  /** Hội thoại bị chặn và bên đã chặn: 'me' = người mua. */
+  chatBlocked: Record<string, ChatMessage['from']>;
+  /** Đánh giá bị sàn gỡ (dữ liệu mẫu), theo reviewKey. */
+  removedReviews: string[];
 };
 
 const now = Date.now();
@@ -183,6 +202,14 @@ const initialState: State = {
   lastSpinDay: null,
   spins: [],
   themeMode: 'system',
+  settings: DEFAULT_SETTINGS,
+  bankAccount: null,
+  payouts: [],
+  shopFinance: {},
+  adminPayments: [],
+  adminPayouts: [],
+  chatBlocked: {},
+  removedReviews: [],
 };
 
 export type Action =
@@ -252,7 +279,15 @@ export type Action =
   | { type: 'watch/toggle'; productId: string }
   | { type: 'admin/shopStatus'; id: string; status: NonNullable<Shop['status']> }
   | { type: 'admin/productReview'; id: string; review: 'approved' | 'rejected' }
-  | { type: 'admin/report'; id: string; action: 'dismiss' | 'removeProduct' | 'suspendShop' };
+  | { type: 'admin/report'; id: string; action: 'dismiss' | 'removeProduct' | 'suspendShop' | 'removeReview' }
+  | { type: 'settings/save'; patch: Partial<Settings> }
+  | { type: 'payment/confirm'; code: string; amount: number }
+  | { type: 'payout/request'; shopId: string | null; amount: number; bank: BankAccount }
+  | { type: 'payout/resolve'; id: string; paid: boolean; note?: string }
+  | { type: 'shopBalance/adjust'; shopId: string; amount: number; reason: string }
+  | { type: 'finance/settleNow'; shopId: string }
+  | { type: 'chat/block'; key: string; side: ChatMessage['from']; on: boolean }
+  | { type: 'account/delete' };
 
 const STATUS_TEXT: Record<OrderStatus, string> = {
   pending: 'đã được đặt thành công và đang chờ người bán xác nhận',
@@ -276,11 +311,16 @@ function orderNotif(order: Order, status: OrderStatus): Notification {
   });
 }
 
+/** Khóa để báo cáo một đánh giá: mã trên máy chủ, hoặc khóa ghép ở dữ liệu mẫu. */
+export const reviewKey = (productId: string, r: Review) => r.id ?? `${productId}|${r.at ?? `${r.user}-${r.daysAgo}`}`;
+
 /** Danh mục đầy đủ: sản phẩm có sẵn (đã áp dụng chỉnh sửa) + sản phẩm người bán thêm, kèm đánh giá mới. */
-function buildCatalog(state: Pick<State, 'productEdits' | 'customProducts' | 'userReviews'>): Product[] {
+function buildCatalog(state: Pick<State, 'productEdits' | 'customProducts' | 'userReviews' | 'removedReviews'>): Product[] {
   const all = [...state.customProducts, ...seedProducts.map((p) => state.productEdits[p.id] ?? p)];
-  return all.map((p) => {
-    const extra = state.userReviews[p.id];
+  const kept = (p: Product, list: Review[]) => (state.removedReviews.length ? list.filter((r) => !state.removedReviews.includes(reviewKey(p.id, r))) : list);
+  return all.map((source) => {
+    const p = { ...source, reviews: kept(source, source.reviews) };
+    const extra = kept(p, state.userReviews[p.id] ?? []);
     if (!extra?.length) return p;
     const count = p.ratingCount + extra.length;
     const rating = (p.rating * p.ratingCount + extra.reduce((s, r) => s + r.rating, 0)) / Math.max(1, count);
@@ -346,8 +386,8 @@ const CARRIERS: Record<string, string> = { 'Hỏa tốc': 'Ahamove', 'Tiết ki�
 const carrierFor = (method: string) => Object.entries(CARRIERS).find(([k]) => method.includes(k))?.[1] ?? 'GHN';
 
 /** Hủy đơn: hoàn kho, hoàn xu, hoàn tiền vào ví nếu đã thanh toán trước. */
-function cancelOrder(state: State, order: Order, by: 'buyer' | 'seller', reason: string): State {
-  const prepaid = order.payment !== 'cod';
+function cancelOrder(state: State, order: Order, by: 'buyer' | 'seller' | 'system', reason: string): State {
+  const prepaid = order.payment !== 'cod' && !isUnpaid(order);
   let next: State = {
     ...state,
     orders: state.orders.map((o) =>
@@ -364,7 +404,7 @@ function cancelOrder(state: State, order: Order, by: 'buyer' | 'seller', reason:
     notifications: [
       notif({
         kind: 'order',
-        title: by === 'seller' ? 'Người bán đã hủy đơn' : 'Đã hủy đơn hàng',
+        title: by === 'seller' ? 'Người bán đã hủy đơn' : by === 'system' ? 'Đơn hàng đã hết hạn' : 'Đã hủy đơn hàng',
         body: `Đơn ${order.id} đã bị hủy. Lý do: ${reason}.${prepaid ? ` Đã hoàn ${order.total.toLocaleString('vi-VN')}đ vào Ví VHFresh Pay.` : ''}`,
         orderId: order.id,
       }),
@@ -379,8 +419,6 @@ function cancelOrder(state: State, order: Order, by: 'buyer' | 'seller', reason:
 
 export type SpinPrize = { label: string; coins?: number; voucher?: Voucher };
 
-export const REFERRAL_REWARD = 10000;
-export const SUBSCRIPTION_DISCOUNT = 5; // % giảm cho đơn định kỳ
 const DAY = 24 * 3600_000;
 
 /** Mã giới thiệu cố định của một tài khoản. */
@@ -408,8 +446,8 @@ function runSubscription(state: State, sub: Subscription, at: number): State {
   const subtotal = price * sub.qty;
   const shop = seedShops.find((x) => x.id === product.shopId) ?? state.customShops.find((x) => x.id === product.shopId);
   const base = shippingMethods[0];
-  const shippingFee = subtotal >= FREESHIP_THRESHOLD ? 0 : zoneFee(base.fee, shop?.location ?? '', address.province).fee;
-  const discount = Math.round((subtotal * SUBSCRIPTION_DISCOUNT) / 100);
+  const shippingFee = subtotal >= state.settings.freeshipThreshold ? 0 : zoneFee(base.fee, shop?.location ?? '', address.province).fee;
+  const discount = Math.round((subtotal * state.settings.subscriptionDiscount) / 100);
   const order: Order = {
     id: uid('VH'),
     shopId: product.shopId,
@@ -417,6 +455,7 @@ function runSubscription(state: State, sub: Subscription, at: number): State {
     subtotal,
     shippingFee,
     discount,
+    platformDiscount: discount,
     total: subtotal + shippingFee - discount,
     status: 'pending',
     payment: 'cod',
@@ -441,6 +480,29 @@ function runSubscription(state: State, sub: Subscription, at: number): State {
   next = adjustProducts(next, order.items, -1);
   return next;
 }
+
+const EMPTY_FINANCE: ShopFinance = { balance: 0, pending: 0, entries: [] };
+
+function addShopEntry(state: State, shopId: string, amount: number, reason: string, orderId?: string): State {
+  const f = state.shopFinance[shopId] ?? EMPTY_FINANCE;
+  return {
+    ...state,
+    shopFinance: { ...state.shopFinance, [shopId]: { ...f, balance: f.balance + amount, entries: [{ id: uid('E'), amount, reason, orderId, at: Date.now() }, ...f.entries].slice(0, 100) } },
+  };
+}
+
+/** Đối soát một đơn: cộng tiền vào số dư shop, mỗi đơn một lần. */
+function settleOrder(state: State, order: Order): State {
+  const amount = settleAmount(order, state.settings.commissionPercent);
+  return addShopEntry(
+    { ...state, orders: state.orders.map((o) => (o.id === order.id ? { ...o, settledAt: Date.now() } : o)) },
+    order.shopId,
+    amount,
+    `Đơn ${order.payment === 'cod' ? 'COD' : 'trả trước'} ${order.id}`,
+    order.id,
+  );
+}
+const canSettle = (o: Order) => o.status === 'delivered' && !o.settledAt && o.returnRequest?.status !== 'requested';
 
 /** Báo cho người theo dõi giá khi sản phẩm giảm giá hoặc có hàng lại. */
 function checkWatches(state: State, before: Product | undefined, after: Product): State {
@@ -544,7 +606,14 @@ function reducer(state: State, action: Action): State {
         ...state,
         orders: [...action.orders, ...state.orders],
         cart: state.cart.filter((c) => !action.purchasedKeys.includes(c.key)),
-        notifications: [...action.orders.map((o) => orderNotif(o, 'pending')), ...state.notifications],
+        notifications: [
+          ...action.orders.map((o) =>
+            isUnpaid(o)
+              ? notif({ kind: 'order', title: 'Chờ chuyển khoản', body: `Đơn ${o.id} cần được chuyển khoản trong ${state.settings.bankExpireHours} giờ. Nội dung chuyển khoản: ${o.payCode}.`, orderId: o.id })
+              : orderNotif(o, 'pending'),
+          ),
+          ...state.notifications,
+        ],
       };
       next = adjustProducts(
         next,
@@ -572,9 +641,9 @@ function reducer(state: State, action: Action): State {
       };
       if (action.status === 'delivered') {
         next = adjustProducts(next, order.items, 0, +1);
-        next = addCoins(next, Math.floor(order.total / 100), `Thưởng 1% đơn ${order.id}`);
+        next = addCoins(next, Math.floor((order.total * state.settings.orderCoinPercent) / 100), `Thưởng đơn ${order.id}`);
         if (next.referredBy && !next.referralRewarded) {
-          next = addCoins({ ...next, referralRewarded: true }, REFERRAL_REWARD, `Thưởng đơn đầu tiên (mã ${next.referredBy})`);
+          next = addCoins({ ...next, referralRewarded: true }, state.settings.referralReward, `Thưởng đơn đầu tiên (mã ${next.referredBy})`);
         }
       }
       return next;
@@ -791,6 +860,11 @@ function reducer(state: State, action: Action): State {
           ],
         };
       }
+      // Hết hạn trả hàng thì đối soát với shop; quá hạn chuyển khoản thì hủy đơn
+      for (const o of next.orders) {
+        if (canSettle(o) && deliveredAt(o) < action.now - next.settings.returnDays * DAY) next = settleOrder(next, o);
+        else if (o.status === 'pending' && isUnpaid(o) && o.createdAt < action.now - next.settings.bankExpireHours * 3600_000) next = cancelOrder(next, o, 'system', 'Quá hạn chuyển khoản');
+      }
       // Mua định kỳ đến hạn
       for (const sub of next.subscriptions) if (sub.active && sub.nextAt <= action.now) next = runSubscription(next, sub, action.now);
       return next;
@@ -812,7 +886,7 @@ function reducer(state: State, action: Action): State {
     case 'referral/apply':
       return state.referredBy ? state : { ...state, referredBy: action.code.toUpperCase() };
     case 'referral/simulate':
-      return addCoins({ ...state, invited: [{ name: action.name, at: Date.now() }, ...state.invited] }, REFERRAL_REWARD, `Bạn ${action.name} đặt đơn đầu tiên`);
+      return addCoins({ ...state, invited: [{ name: action.name, at: Date.now() }, ...state.invited] }, state.settings.referralReward, `Bạn ${action.name} đặt đơn đầu tiên`);
 
     case 'subs/create': {
       const created: State = {
@@ -887,6 +961,7 @@ function reducer(state: State, action: Action): State {
         const p = findProduct(next, r.targetId);
         if (p) next = { ...next, ...writeProduct(next, { ...p, banned: true }) };
       }
+      if (action.action === 'removeReview' && r.target === 'review') next = { ...next, removedReviews: [...next.removedReviews, r.targetId] };
       if (action.action === 'suspendShop') {
         const shopId = r.target === 'shop' ? r.targetId : findProduct(next, r.targetId)?.shopId;
         if (shopId && next.customShops.some((x) => x.id === shopId)) {
@@ -898,6 +973,62 @@ function reducer(state: State, action: Action): State {
       }
       return next;
     }
+
+    case 'settings/save':
+      return { ...state, settings: { ...state.settings, ...action.patch } };
+    case 'payment/confirm': {
+      const p = pendingPayments(state).find((x) => x.code === action.code);
+      if (!p || action.amount < p.due) return state;
+      const paid = state.orders.filter((o) => o.payCode === action.code && o.status === 'pending' && !o.paidAt);
+      const next: State = {
+        ...state,
+        orders: state.orders.map((o) => (paid.includes(o) ? { ...o, paidAt: Date.now() } : o)),
+        notifications: [
+          ...paid.map((o) => notif({ kind: 'order', title: 'Đã nhận thanh toán', body: `VHFresh đã nhận tiền cho đơn ${o.id}. Đơn đang chờ người bán xác nhận.`, orderId: o.id })),
+          ...state.notifications,
+        ],
+      };
+      return addWallet(next, action.amount - p.due, `Tiền chuyển khoản thừa ${action.code}`);
+    }
+    case 'payout/request': {
+      const reason = `Yêu cầu rút tiền về ${action.bank.name}`;
+      const request: PayoutRequest = {
+        id: uid('P'), shopId: action.shopId ?? undefined, amount: action.amount, bank: action.bank, status: 'pending', at: Date.now(),
+        name: action.shopId ? (seedShops.find((x) => x.id === action.shopId) ?? state.customShops.find((x) => x.id === action.shopId))?.name ?? 'Shop' : `${state.user?.name ?? 'Khách'} · ${state.user?.phone ?? ''}`,
+      };
+      const next = { ...state, bankAccount: action.bank, payouts: [request, ...state.payouts] };
+      return action.shopId ? addShopEntry(next, action.shopId, -action.amount, reason) : addWallet(next, -action.amount, reason);
+    }
+    case 'payout/resolve': {
+      const r = state.payouts.find((x) => x.id === action.id);
+      if (!r || r.status !== 'pending') return state;
+      const next: State = {
+        ...state,
+        payouts: state.payouts.map((x) => (x.id === r.id ? { ...x, status: action.paid ? 'paid' : 'rejected', note: action.note } : x)),
+        notifications: [
+          notif({
+            kind: 'system',
+            title: action.paid ? 'Đã chuyển tiền rút' : 'Yêu cầu rút tiền bị từ chối',
+            body: `${r.amount.toLocaleString('vi-VN')}đ ${action.paid ? 'đã được chuyển vào tài khoản ngân hàng của bạn.' : 'đã được trả lại số dư.'}${action.note ? ` ${action.note}` : ''}`,
+          }),
+          ...state.notifications,
+        ],
+      };
+      if (action.paid) return next;
+      const back = 'Hoàn lại yêu cầu rút tiền bị từ chối';
+      return r.shopId ? addShopEntry(next, r.shopId, r.amount, back) : addWallet(next, r.amount, back);
+    }
+    case 'shopBalance/adjust':
+      return addShopEntry(state, action.shopId, action.amount, action.reason);
+    case 'finance/settleNow':
+      return state.orders.filter((o) => o.shopId === action.shopId && canSettle(o)).reduce(settleOrder, state);
+    case 'chat/block': {
+      const { [action.key]: _old, ...rest } = state.chatBlocked;
+      return { ...state, chatBlocked: action.on ? { ...rest, [action.key]: action.side } : rest };
+    }
+    case 'account/delete':
+      // Dữ liệu mẫu: xóa sạch mọi thứ trên máy
+      return { ...initialState, hydrated: true, onboarded: true, themeMode: state.themeMode };
 
     case 'report/add':
       return {
@@ -942,6 +1073,8 @@ type Store = {
   dispatch: React.Dispatch<Action>;
   /** Gọi thẳng máy chủ khi màn hình cần kết quả hoặc cần tự hiện lỗi; xong thì tải lại dữ liệu. */
   callServer: <T = void>(fn: string, args?: Record<string, unknown>) => Promise<T>;
+  /** Như dispatch, nhưng báo lại khi máy chủ đã nhận (hoặc ném lỗi có câu tiếng Việt) để màn hình tự hiện kết quả. */
+  submit: (action: Action) => Promise<void>;
   /** Shop đang mở trong Kênh người bán. */
   sellerShop: Shop | undefined;
   /** Tìm đơn trong đơn mua và đơn của shop mình. */
@@ -956,7 +1089,7 @@ const Ctx = createContext<Store | null>(null);
 
 export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [state, localDispatch] = useReducer(reducer, isRemote ? { ...initialState, ...EMPTY_MINE } : initialState);
-  const { dispatch, callServer, refresh, error, clearError } = useBackend(state, localDispatch);
+  const { dispatch, callServer, submit, refresh, error, clearError } = useBackend(state, localDispatch);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -991,11 +1124,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }, 300);
   }, [state]);
 
-  const { productEdits, customProducts, userReviews, customShops, shopVouchers, customDeals, removedDeals, questions, flashEntries, shopEdits, server } = state;
+  const { productEdits, customProducts, userReviews, customShops, shopVouchers, customDeals, removedDeals, questions, flashEntries, shopEdits, removedReviews, server } = state;
   const catalog = useMemo<Catalog>(() => {
     const liveSlot = slotsFrom(now, 1)[0].key;
     const live = new Map([...(isRemote ? [] : platformFlashPicks(liveSlot)), ...flashEntries.filter((e) => isLive(e.slot, now) && e.sold < e.total)].map((e) => [e.productId, e]));
-    const base = isRemote ? (server?.products ?? []) : buildCatalog({ productEdits, customProducts, userReviews });
+    const base = isRemote ? (server?.products ?? []) : buildCatalog({ productEdits, customProducts, userReviews, removedReviews });
     const all = base.map((p) => {
       const e = live.get(p.id);
       // Sản phẩm người bán đăng ký vào khung giờ đang diễn ra: áp giá Flash Sale
@@ -1022,13 +1155,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       deals: isRemote ? customDeals : [...seedDeals.filter((d) => !removedDeals.includes(d.id)), ...customDeals],
       questionsFor: (id) => [...(questions[id] ?? []), ...(isRemote ? [] : (seedQuestions[id] ?? []))],
     };
-  }, [productEdits, customProducts, userReviews, customShops, shopVouchers, customDeals, removedDeals, questions, flashEntries, shopEdits, server, now]);
+  }, [productEdits, customProducts, userReviews, customShops, shopVouchers, customDeals, removedDeals, questions, flashEntries, shopEdits, removedReviews, server, now]);
 
   const value = useMemo<Store>(
     () => ({
       state,
       dispatch,
       callServer,
+      submit,
       sellerShop: isRemote
         ? (state.server?.shops.find((s) => s.managed && s.id === state.sellerShopId) ?? state.server?.shops.find((s) => s.managed))
         : state.sellerShopId ? catalog.getShop(state.sellerShopId) : undefined,
@@ -1038,7 +1172,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       unreadCount: state.notifications.filter((n) => !n.read).length,
       chatUnread: Object.keys(state.chats).filter((k) => !k.includes('~')).reduce((s, shopId) => s + unreadIn(state, shopId, 'buyer'), 0),
     }),
-    [state, catalog, dispatch, callServer],
+    [state, catalog, dispatch, callServer, submit],
   );
 
   // Chờ đọc xong dữ liệu đã lưu rồi mới hiện màn hình, để form và trạng thái đăng nhập không bị khởi tạo rỗng.
@@ -1134,11 +1268,21 @@ function useBackend(state: State, localDispatch: React.Dispatch<Action>) {
 
   const callServer = useCallback(<T = void,>(fn: string, args?: Record<string, unknown>) => enqueue(() => call<T>(fn, args)), [enqueue]);
 
+  const submit = useCallback(
+    async (action: Action) => {
+      const job = isRemote ? serverCall(action, latest.current) : null;
+      if (job) await enqueue(job);
+      else localDispatch(action);
+    },
+    [enqueue, localDispatch],
+  );
+
   const dispatch = useCallback(
     (action: Action) => {
       if (!isRemote) return localDispatch(action);
       if (MOCK_ONLY.has(action.type)) return;
-      if (action.type === 'logout') supabase?.auth.signOut({ scope: 'local' });
+      // Gỡ máy này khỏi danh sách nhận thông báo trước khi mất phiên đăng nhập
+      if (action.type === 'logout') unregisterPush().finally(() => supabase?.auth.signOut({ scope: 'local' }));
       const job = serverCall(action, latest.current);
       if (!job) return localDispatch(action);
       if (isOptimistic(action)) localDispatch(action);
@@ -1158,6 +1302,7 @@ function useBackend(state: State, localDispatch: React.Dispatch<Action>) {
   useEffect(() => {
     if (!supabase || !hydrated || uid === undefined) return;
     if (latest.current.user && latest.current.user.id !== uid) localDispatch({ type: 'server/load', patch: EMPTY_MINE });
+    if (uid) registerPush(false);
     const first = setTimeout(refresh, 0);
     const timer = setInterval(refresh, 60_000);
     const app = AppState.addEventListener('change', (s) => {
@@ -1178,7 +1323,7 @@ function useBackend(state: State, localDispatch: React.Dispatch<Action>) {
   }, [uid, hydrated, refresh, localDispatch]);
 
   const clearError = useCallback(() => setError(null), []);
-  return { dispatch, callServer, refresh, error, clearError };
+  return { dispatch, callServer, submit, refresh, error, clearError };
 }
 
 export function useStore(): Store {

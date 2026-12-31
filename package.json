@@ -14,11 +14,13 @@
     "expo-camera": "~58.0.15",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",
+    "expo-device": "~58.0.5",
     "expo-file-system": "~58.0.18",
     "expo-font": "~58.0.12",
     "expo-image": "~58.0.19",
     "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.18",
+    "expo-notifications": "~58.1.12",
     "expo-print": "~58.0.9",
     "expo-router": "~58.1.2",
     "expo-sharing": "~58.0.25",
@@ -49,7 +51,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
     "backend:build": "node --no-warnings supabase/scripts/build.mjs",
-    "backend:test": "npm run -s backend:build && node --no-warnings --test supabase/tests/backend.test.mjs",
+    "backend:test": "npm run -s backend:build && node --no-warnings --test supabase/tests/*.test.mjs",
     "backend:dev": "npm run -s backend:build && node --no-warnings supabase/scripts/dev-server.mjs"
   },
   "private": true

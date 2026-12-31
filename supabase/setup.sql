@@ -376,6 +376,72 @@ union all
 select unnest(array['TP. Hồ Chí Minh','Đồng Nai','Tây Ninh','Vĩnh Long','Đồng Tháp','Cà Mau','An Giang','Cần Thơ']), 'nam'
 on conflict do nothing;
 
+-- ---------- Tiền, thông báo đẩy, xóa tài khoản (thêm sau; viết kiểu chạy lại được trên dự án đã cài) ----------
+alter table public.app_settings add column if not exists commission_percent numeric not null default 5;    -- phí sàn thu của shop đối tác
+alter table public.app_settings add column if not exists payout_min int not null default 50000;
+alter table public.app_settings add column if not exists bank_expire_hours int not null default 24;
+alter table public.app_settings add column if not exists bank jsonb;                                       -- tài khoản nhận tiền; trống = tắt chuyển khoản
+
+alter table public.profiles add column if not exists bank_account jsonb;
+alter table public.profiles add column if not exists returning_user boolean not null default false;        -- từng xóa tài khoản với số này
+alter table public.conversations add column if not exists blocked_by text check (blocked_by in ('me', 'shop'));
+alter table public.reviews add column if not exists hidden boolean not null default false;
+
+alter table public.orders add column if not exists pay_code text;
+alter table public.orders add column if not exists paid_at timestamptz;                                    -- trả trước (ví, chuyển khoản); COD luôn trống
+alter table public.orders add column if not exists platform_discount int not null default 0;               -- phần giảm do sàn chịu
+alter table public.orders add column if not exists commission_percent numeric;
+alter table public.orders add column if not exists settled_at timestamptz;
+update public.orders set paid_at = created_at where payment = 'wallet' and paid_at is null;
+alter table public.orders drop constraint if exists orders_payment_check;
+alter table public.orders add constraint orders_payment_check check (payment in ('cod', 'wallet', 'bank'));
+create index if not exists orders_pay_idx on public.orders (pay_code) where pay_code is not null;
+create index if not exists orders_settle_idx on public.orders (delivered_at) where status = 'delivered' and settled_at is null;
+alter table public.reports drop constraint if exists reports_target_check;
+alter table public.reports add constraint reports_target_check check (target in ('product', 'shop', 'review'));
+
+create table if not exists public.bank_payments (
+  code text primary key,
+  user_id uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  confirmed_at timestamptz,
+  confirmed_by uuid references public.profiles (id) on delete set null,
+  received bigint
+);
+
+create table if not exists public.shop_entries (
+  id bigint generated always as identity primary key,
+  shop_id text not null references public.shops (id),
+  amount bigint not null,
+  reason text not null,
+  order_id text unique references public.orders (id),   -- mỗi đơn chỉ đối soát một lần
+  created_at timestamptz not null default now()
+);
+create index if not exists shop_entries_idx on public.shop_entries (shop_id, id desc);
+
+create table if not exists public.payouts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.profiles (id) on delete set null,
+  shop_id text references public.shops (id),            -- null = rút từ ví người mua
+  amount bigint not null check (amount > 0),
+  bank jsonb not null,
+  status text not null default 'pending' check (status in ('pending', 'paid', 'rejected')),
+  note text,
+  created_at timestamptz not null default now(),
+  resolved_at timestamptz
+);
+create index if not exists payouts_idx on public.payouts (user_id, created_at desc);
+
+create table if not exists public.push_tokens (
+  token text primary key,
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  platform text,
+  updated_at timestamptz not null default now()
+);
+create index if not exists push_tokens_idx on public.push_tokens (user_id);
+
+create table if not exists private.deleted_phones (hash bytea primary key);
+
 -- Khóa toàn bộ bảng: bật RLS và thu hồi mọi quyền của app.
 do $$
 declare t text;
@@ -462,6 +528,7 @@ begin
   if p_user is null then return; end if;
   insert into notifications (user_id, kind, title, body, order_id, shop_id) values (p_user, p_kind, p_title, p_body, p_order, p_shop);
   perform private.ping(p_user);
+  perform private.push(p_user, p_title, p_body, jsonb_build_object('orderId', p_order, 'shopId', p_shop));
 end $$;
 
 /* Những tài khoản quản lý shop (chủ shop, hoặc các quản trị viên với shop của sàn). */
@@ -487,14 +554,17 @@ end $$;
 
 /* ---------- Tài khoản ---------- */
 
+create or replace function private.phone_hash(p text) returns bytea language sql immutable as
+$$ select sha256(convert_to('vhfresh:' || p, 'UTF8')) $$;
+
 create or replace function private.new_profile(p_id uuid, p_phone text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_phone text := regexp_replace(coalesce(p_phone, ''), '^\+?84', '0');
 begin
   loop
     begin
-      insert into profiles (id, phone, referral_code)
-      values (p_id, nullif(v_phone, ''), 'VH' || upper(substr(md5(gen_random_uuid()::text), 1, 6)));
+      insert into profiles (id, phone, referral_code, returning_user)
+      values (p_id, nullif(v_phone, ''), 'VH' || upper(substr(md5(gen_random_uuid()::text), 1, 6)), exists (select 1 from private.deleted_phones where hash = private.phone_hash(v_phone)));
       exit;
     exception when unique_violation then
       if exists (select 1 from profiles where id = p_id) then exit; end if; -- trùng mã giới thiệu thì thử lại
@@ -558,6 +628,7 @@ create or replace function private.usable_vouchers(p_user uuid) returns setof pu
     and (v.user_id is null or v.user_id = p_user)
     and (p_user is null or (select count(*) from voucher_uses u where u.voucher_id = v.id and u.user_id = p_user) < v.per_user_limit)
     and (not v.first_order_only or p_user is null or not exists (select 1 from orders o where o.buyer_id = p_user and o.status <> 'cancelled'))
+    and (not v.first_order_only or not coalesce((select returning_user from profiles where id = p_user), false))
 $$;
 
 create or replace function private.use_voucher(p_voucher text, p_user uuid, p_request uuid, p_order text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
@@ -576,7 +647,7 @@ create or replace function private.order_json(o public.orders) returns jsonb lan
     'discount', o.discount, 'dealDiscount', nullif(o.deal_discount, 0), 'coinsUsed', o.coins_used, 'total', o.total, 'status', o.status,
     'payment', o.payment, 'shippingMethod', o.shipping_method, 'address', o.address, 'note', o.note, 'timeline', o.timeline,
     'reviewed', o.reviewed, 'shopRated', o.shop_rated, 'returnRequest', o.return_request, 'cancel', o.cancel, 'tracking', o.tracking,
-    'refundedToWallet', o.refunded_to_wallet, 'subscriptionId', o.subscription_id, 'invoice', o.invoice, 'createdAt', private.ms(o.created_at)))
+    'refundedToWallet', o.refunded_to_wallet, 'payCode', o.pay_code, 'paidAt', private.ms(o.paid_at), 'subscriptionId', o.subscription_id, 'invoice', o.invoice, 'createdAt', private.ms(o.created_at)))
 $$;
 
 create or replace function private.timeline_add(p jsonb, p_status text) returns jsonb language sql stable as
@@ -601,7 +672,7 @@ declare
   calc jsonb := '[]';   -- kết quả tính của từng shop
   c jsonb;
   t_sub int := 0; t_ship int := 0; t_deal int := 0; t_shop int := 0; v_platform int := 0;
-  v_before int; v_coins int := 0; v_left int; v_share int; v_disc int; v_oc int; v_total int; v_sum int := 0;
+  v_before int; v_coins int := 0; v_left int; v_share int; v_disc int; v_oc int; v_total int; v_sum int := 0; v_code text;
   ids text[] := '{}';
 begin
   if v_request is null then raise exception 'Thiếu mã yêu cầu.'; end if;
@@ -609,12 +680,15 @@ begin
   select * into prof from profiles where id = me for update;
 
   -- Bấm hai lần hoặc mạng chập chờn: trả lại đơn đã tạo
-  select array_agg(id), sum(total) into ids, v_sum from orders where buyer_id = me and request_id = v_request;
-  if ids is not null then return jsonb_build_object('orderIds', to_jsonb(ids), 'total', v_sum); end if;
+  select array_agg(id), sum(total), max(pay_code) into ids, v_sum, v_code from orders where buyer_id = me and request_id = v_request;
+  if ids is not null then return jsonb_strip_nulls(jsonb_build_object('orderIds', to_jsonb(ids), 'total', v_sum, 'payCode', v_code)); end if;
   ids := '{}'; v_sum := 0;
 
   select * into cfg from app_settings;
-  if v_payment is null or v_payment not in ('cod', 'wallet') then raise exception 'Phương thức thanh toán này chưa được hỗ trợ.'; end if;
+  if v_payment is null or v_payment not in ('cod', 'wallet', 'bank') or (v_payment = 'bank' and cfg.bank is null) then raise exception 'Phương thức thanh toán này chưa được hỗ trợ.'; end if;
+  if v_payment = 'bank' and (select count(distinct pay_code) from orders where buyer_id = me and status = 'pending' and payment = 'bank' and paid_at is null) >= 3 then
+    raise exception 'Bạn đang có 3 lần đặt chưa chuyển khoản. Hãy thanh toán hoặc hủy bớt trước.';
+  end if;
   select * into addr from addresses where id = p->>'addressId' and user_id = me;
   if not found then raise exception 'Vui lòng chọn địa chỉ nhận hàng.'; end if;
   v_addr := jsonb_build_object('id', addr.id, 'name', addr.name, 'phone', addr.phone, 'detail', addr.detail, 'ward', addr.ward, 'district', addr.district, 'province', addr.province, 'isDefault', addr.is_default);
@@ -695,6 +769,10 @@ begin
   end if;
   if v_payment = 'wallet' and prof.wallet < v_before - v_coins then raise exception 'Số dư ví không đủ.'; end if;
 
+  if v_payment = 'bank' and v_before - v_coins > 0 then
+    v_code := 'VHF' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
+    insert into bank_payments (code, user_id) values (v_code, me);
+  end if;
   v_left := v_coins;
   for c in select * from jsonb_array_elements(calc) loop
     v_sub := (c->>'sub')::int; v_ship := (c->>'ship')::int; v_deal := (c->>'deal')::int; v_shop_disc := (c->>'shopDisc')::int;
@@ -704,19 +782,30 @@ begin
     v_left := v_left - v_oc;
     v_total := v_sub + v_ship - v_disc - v_oc;
     v_id := private.new_order_id();
-    insert into orders (id, request_id, buyer_id, shop_id, items, subtotal, shipping_fee, discount, deal_discount, coins_used, total, payment, shipping_method, address, note, invoice, timeline)
+    insert into orders (id, request_id, buyer_id, shop_id, items, subtotal, shipping_fee, discount, deal_discount, coins_used, total, payment, pay_code, paid_at, platform_discount, commission_percent, shipping_method, address, note, invoice, timeline)
     values (v_id, v_request, me, c->>'shopId', c->'items', v_sub, v_ship, v_disc, v_deal, v_oc, v_total, v_payment,
+      case when v_total > 0 then v_code end, case when v_payment = 'wallet' or (v_payment = 'bank' and v_total = 0) then now() end,
+      greatest(0, v_disc - v_deal - v_shop_disc), cfg.commission_percent,
       case c->>'method' when 'express' then 'Hỏa tốc' when 'saving' then 'Tiết kiệm' else 'Nhanh' end, v_addr, c->>'note', v_inv, private.timeline_add('[]', 'pending'));
     if c->>'shopVoucher' is not null then perform private.use_voucher(c->>'shopVoucher', me, v_request, v_id); end if;
     if v_payment = 'wallet' then perform private.add_wallet(me, -v_total, 'Thanh toán đơn ' || v_id, v_id); end if;
     perform private.add_coins(me, -v_oc, 'Dùng xu cho đơn ' || v_id);
+    if v_code is not null and v_total > 0 then
+      -- Shop chỉ thấy đơn sau khi sàn xác nhận đã nhận tiền
+      perform private.notify(me, 'order', 'Chờ chuyển khoản', 'Đơn ' || v_id || ' cần được chuyển khoản trong ' || cfg.bank_expire_hours || ' giờ. Nội dung chuyển khoản: ' || v_code || '.', v_id);
+      ids := ids || v_id; v_sum := v_sum + v_total;
+      continue;
+    end if;
     perform private.notify(me, 'order', 'Đặt hàng thành công', 'Đơn hàng ' || v_id || ' đang chờ người bán xác nhận.', v_id);
     perform private.notify(m, 'order', 'Shop có đơn mới', 'Đơn ' || v_id || ' trị giá ' || private.vnd(v_total) || ' đang chờ bạn xác nhận.', v_id, c->>'shopId') from private.managers(c->>'shopId') m;
     ids := ids || v_id; v_sum := v_sum + v_total;
   end loop;
   if v_platform > 0 then perform private.use_voucher(pv.id, me, v_request, null); end if;
   if v_inv is not null then update profiles set invoice_info = v_inv where id = me; end if;
-  return jsonb_build_object('orderIds', to_jsonb(ids), 'total', v_sum);
+  if v_code is not null then
+    perform private.notify(a.id, 'system', 'Chờ nhận chuyển khoản', 'Mã ' || v_code || ', số tiền ' || private.vnd(v_sum) || '. Kiểm tra tài khoản ngân hàng rồi xác nhận.') from profiles a where a.is_admin;
+  end if;
+  return jsonb_strip_nulls(jsonb_build_object('orderIds', to_jsonb(ids), 'total', v_sum, 'payCode', v_code));
 end $$;
 
 /* Cộng lại kho (và suất Flash Sale) khi hủy hoặc trả hàng. */
@@ -730,17 +819,24 @@ begin
 end $$;
 
 create or replace function public.cancel_order(p_id text, p_reason text, p_as text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare me uuid := private.me(); o orders;
+begin
+  select * into o from orders where id = p_id for update;
+  if not found or not coalesce((p_as = 'seller' and private.manages(o.shop_id)) or (p_as = 'buyer' and o.buyer_id = me), false) then raise exception 'Không tìm thấy đơn hàng.'; end if;
+  perform private.do_cancel(p_id, p_as, p_reason);
+end $$;
+
+/* Hủy đơn, không kiểm tra người gọi. p_as: buyer, seller, system. */
+create or replace function private.do_cancel(p_id text, p_as text, p_reason text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
 declare
-  me uuid := private.me();
   o orders;
   v_reason text := coalesce(private.clean(p_reason, 200), 'Không còn nhu cầu');
   v_refund int;
 begin
   select * into o from orders where id = p_id for update;
-  if not found or not ((p_as = 'seller' and private.manages(o.shop_id)) or (p_as = 'buyer' and o.buyer_id = me)) then raise exception 'Không tìm thấy đơn hàng.'; end if;
-  if o.status not in ('pending', 'packing') then raise exception 'Đơn đã giao cho vận chuyển nên không hủy được.'; end if;
+  if not found or o.status not in ('pending', 'packing') then raise exception 'Đơn đã giao cho vận chuyển nên không hủy được.'; end if;
   perform 1 from profiles where id = o.buyer_id for update;
-  v_refund := case when o.payment = 'wallet' then o.total end;
+  v_refund := case when o.paid_at is not null then o.total end; -- đơn trả trước: tiền về ví
   update orders set status = 'cancelled', cancel = jsonb_build_object('by', p_as, 'reason', v_reason), refunded_to_wallet = v_refund,
     timeline = private.timeline_add(timeline, 'cancelled') where id = o.id;
   perform private.restock(o);
@@ -755,9 +851,9 @@ begin
   )
   update vouchers v set used = greatest(0, used - 1) from gone where v.id = gone.voucher_id;
 
-  perform private.notify(o.buyer_id, 'order', case p_as when 'seller' then 'Người bán đã hủy đơn' else 'Đã hủy đơn hàng' end,
+  perform private.notify(o.buyer_id, 'order', case p_as when 'seller' then 'Người bán đã hủy đơn' when 'system' then 'Đơn hàng đã hết hạn' else 'Đã hủy đơn hàng' end,
     'Đơn ' || o.id || ' đã bị hủy. Lý do: ' || v_reason || '.' || case when v_refund > 0 then ' Đã hoàn ' || private.vnd(v_refund) || ' vào Ví VHFresh Pay.' else '' end, o.id);
-  if p_as = 'buyer' then
+  if p_as = 'buyer' and (o.payment <> 'bank' or o.paid_at is not null) then
     perform private.notify(m, 'order', 'Khách đã hủy đơn', 'Đơn ' || o.id || ' đã bị khách hủy. Lý do: ' || v_reason || '.', o.id, o.shop_id) from private.managers(o.shop_id) m;
   end if;
 end $$;
@@ -795,6 +891,7 @@ begin
   if o.status = p_status then return; end if;
   if (o.status, p_status) in (('pending', 'packing'), ('packing', 'shipping')) then
     perform private.need_shop(o.shop_id);
+    if o.payment = 'bank' and o.paid_at is null then raise exception 'Đơn này chưa được thanh toán.'; end if;
   elsif (o.status, p_status) = ('shipping', 'delivered') then
     -- Chỉ người mua bấm "Đã nhận được hàng", để shop không tự xác nhận thay khách
     if o.buyer_id is distinct from me then raise exception 'Chờ người mua xác nhận đã nhận hàng.'; end if;
@@ -823,6 +920,7 @@ begin
   select * into o from orders where id = p_id and buyer_id = me for update;
   if not found then raise exception 'Không tìm thấy đơn hàng.'; end if;
   if o.status <> 'delivered' then raise exception 'Chỉ trả hàng được với đơn đã giao.'; end if;
+  if o.settled_at is not null then raise exception 'Đơn này đã quá hạn trả hàng.'; end if;
   if o.return_request is not null then raise exception 'Đơn này đã gửi yêu cầu trả hàng.'; end if;
   if o.delivered_at < now() - make_interval(days => v_days) then raise exception 'Đã quá % ngày kể từ khi nhận hàng.', v_days; end if;
   update orders set return_request = jsonb_strip_nulls(jsonb_build_object('reason', coalesce(private.clean(p_reason, 200), 'Khác'), 'note', private.clean(p_note, 1000),
@@ -845,7 +943,7 @@ begin
   end if;
   select * into buyer from profiles where id = o.buyer_id for update;
   -- Đơn COD: tiền do shop thu nên shop hoàn trực tiếp. Không cộng ví, nếu không sẽ sinh ra tiền không có thật.
-  v_wallet := case when o.payment = 'wallet' then o.total end;
+  v_wallet := case when o.paid_at is not null then o.total end;
   update orders set status = 'returned', return_request = return_request || '{"status":"approved"}', timeline = private.timeline_add(timeline, 'returned'), refunded_to_wallet = v_wallet where id = o.id;
   perform private.restock(o);
   for it in select x from jsonb_array_elements(o.items) x order by x->>'productId' loop
@@ -902,7 +1000,7 @@ begin
   select id into v_ref from profiles where referral_code = upper(btrim(p_code));
   if not found then raise exception 'Mã giới thiệu không tồn tại.'; end if;
   if v_ref = me then raise exception 'Bạn không thể nhập mã của chính mình.'; end if;
-  if exists (select 1 from orders where buyer_id = me) then raise exception 'Mã giới thiệu chỉ áp dụng cho tài khoản chưa đặt đơn nào.'; end if;
+  if exists (select 1 from orders where buyer_id = me) or (select returning_user from profiles where id = me) then raise exception 'Mã giới thiệu chỉ áp dụng cho tài khoản chưa đặt đơn nào.'; end if;
   update profiles set referred_by = v_ref where id = me and referred_by is null;
   if not found then raise exception 'Bạn đã nhập mã giới thiệu rồi.'; end if;
 end $$;
@@ -948,10 +1046,11 @@ begin
   v_ship := case when v_sub >= cfg.freeship_threshold then 0 else private.zone_fee('fast', sh.location, ad.province) end;
   v_disc := round(v_sub * cfg.subscription_discount / 100);
   v_id := private.new_order_id();
-  insert into orders (id, request_id, buyer_id, shop_id, items, subtotal, shipping_fee, discount, total, payment, shipping_method, address, note, subscription_id, timeline)
+  insert into orders (id, request_id, buyer_id, shop_id, items, subtotal, shipping_fee, discount, total, platform_discount, commission_percent, payment, shipping_method, address, note, subscription_id, timeline)
   values (v_id, gen_random_uuid(), s.user_id, sh.id,
     jsonb_build_array(jsonb_build_object('productId', pr.id, 'variantId', va.id, 'name', pr.name, 'variantName', va.name, 'image', coalesce(pr.images[1], ''), 'price', va.price, 'qty', s.qty)),
-    v_sub, v_ship, v_disc, v_sub + v_ship - v_disc, 'cod', 'Nhanh',
+    v_sub, v_ship, v_disc, v_sub + v_ship - v_disc,
+    v_disc, cfg.commission_percent, 'cod', 'Nhanh',
     jsonb_build_object('id', ad.id, 'name', ad.name, 'phone', ad.phone, 'detail', ad.detail, 'ward', ad.ward, 'district', ad.district, 'province', ad.province, 'isDefault', ad.is_default),
     'Đơn mua định kỳ', s.id, private.timeline_add('[]', 'pending'));
   update subscriptions set order_ids = v_id || order_ids where id = s.id;
@@ -1024,6 +1123,7 @@ begin
       raise warning 'Tự hoàn tất đơn % lỗi: %', r.id, sqlerrm;
     end;
   end loop;
+  perform private.run_money_jobs();
   for r in delete from flash_reminders f using products p where p.id = f.product_id and f.starts_at <= now() returning f.user_id, p.name loop
     perform private.notify(r.user_id, 'promo', '⚡ Flash Sale đã bắt đầu', r.name || ' đang giảm giá. Số lượng có hạn!');
   end loop;
@@ -1071,7 +1171,7 @@ begin
       'reviews', (select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', r.id, 'user', r.user_name, 'rating', r.rating, 'text', r.text, 'variant', r.variant_name,
            'images', case when r.images = '{}' then null else to_jsonb(r.images) end, 'sellerReply', r.seller_reply, 'at', private.ms(r.created_at),
            'daysAgo', floor(extract(epoch from now() - r.created_at) / 86400))) order by r.created_at desc), '[]')
-         from (select * from reviews x where x.product_id = p.id order by x.created_at desc limit 20) r)
+         from (select * from reviews x where x.product_id = p.id and not x.hidden order by x.created_at desc limit 20) r)
     )) order by p.created_at desc, p.id), '[]')
   into v_products from vis p;
 
@@ -1081,7 +1181,7 @@ begin
   ) q;
 
   return jsonb_build_object(
-    'shops', v_shops, 'products', v_products, 'questions', v_questions,
+    'settings', private.settings_json(), 'shops', v_shops, 'products', v_products, 'questions', v_questions,
     'vouchers', (select coalesce(jsonb_agg(private.voucher_json(v) order by v.created_at desc), '[]') from private.usable_vouchers(me) v),
     'deals', (select coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'shopId', d.shop_id, 'minQty', d.min_qty, 'percent', d.percent) order by d.min_qty), '[]') from deals d),
     'flash', (select coalesce(jsonb_agg(jsonb_build_object('id', f.id, 'productId', f.product_id, 'slot', f.slot, 'price', f.price, 'total', f.total, 'sold', f.sold) order by f.starts_at), '[]') from flash_entries f where f.ends_at > now() - interval '1 day'),
@@ -1128,15 +1228,15 @@ begin
     'subscriptions', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'productId', product_id, 'variantId', variant_id, 'qty', qty, 'everyDays', every_days, 'nextAt', private.ms(next_at), 'active', active, 'orders', to_jsonb(order_ids), 'createdAt', private.ms(created_at)) order by created_at desc), '[]') from subscriptions where user_id = me),
     'notifications', (select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', n.id::text, 'kind', n.kind, 'title', n.title, 'body', n.body, 'orderId', n.order_id, 'shopId', n.shop_id, 'read', n.read, 'at', private.ms(n.created_at))) order by n.id desc), '[]') from (select * from notifications where user_id = me order by id desc limit 100) n),
     'orders', (select coalesce(jsonb_agg(private.order_json(o) order by o.created_at desc), '[]') from (select * from orders where buyer_id = me order by created_at desc limit 200) o),
-    'shopOrders', (select coalesce(jsonb_agg(private.order_json(o) order by o.created_at desc), '[]') from (select * from orders where shop_id = any (v_shops) order by created_at desc limit 500) o),
+    'shopOrders', (select coalesce(jsonb_agg(private.order_json(o) order by o.created_at desc), '[]') from (select * from orders where shop_id = any (v_shops) and (payment <> 'bank' or paid_at is not null) order by created_at desc limit 500) o),
     'adminOrders', case when adm then (select coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'shopId', o.shop_id, 'total', o.total, 'status', o.status, 'createdAt', private.ms(o.created_at)) order by o.created_at desc), '[]') from (select * from orders order by created_at desc limit 1000) o) else '[]'::jsonb end,
     'reports', (select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', r.id, 'target', r.target, 'targetId', r.target_id, 'reason', r.reason, 'note', r.note, 'status', r.status, 'at', private.ms(r.created_at))) order by r.created_at desc), '[]') from (select * from reports where adm or user_id = me order by created_at desc limit 200) r),
     'threads', (select coalesce(jsonb_agg(jsonb_build_object(
         'key', case when c.buyer_id = me then c.shop_id else c.shop_id || '~' || c.buyer_id end, 'shopId', c.shop_id,
         'buyerName', coalesce((select name from profiles where id = c.buyer_id), 'Khách hàng'),
-        'buyerReadAt', private.ms(c.buyer_read_at), 'shopReadAt', private.ms(c.shop_read_at), 'messages', private.thread_json(c)) order by c.last_at desc), '[]')
+        'buyerReadAt', private.ms(c.buyer_read_at), 'shopReadAt', private.ms(c.shop_read_at), 'blockedBy', c.blocked_by, 'messages', private.thread_json(c)) order by c.last_at desc), '[]')
       from (select * from conversations where buyer_id = me or shop_id = any (v_shops) order by last_at desc limit 100) c)
-  );
+  ) || private.finance_json(me, adm);
 end $$;
 
 /* ---------- Tài khoản và lựa chọn của người mua ---------- */
@@ -1280,7 +1380,7 @@ end $$;
 create or replace function public.add_report(p_target text, p_target_id text, p_reason text, p_note text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
 declare me uuid := private.me();
 begin
-  if not ((p_target = 'product' and exists (select 1 from products where id = p_target_id)) or (p_target = 'shop' and exists (select 1 from shops where id = p_target_id))) then raise exception 'Nội dung báo cáo không hợp lệ.'; end if;
+  if not ((p_target = 'review' and exists (select 1 from reviews where id::text = p_target_id and not hidden)) or (p_target = 'product' and exists (select 1 from products where id = p_target_id)) or (p_target = 'shop' and exists (select 1 from shops where id = p_target_id))) then raise exception 'Nội dung báo cáo không hợp lệ.'; end if;
   if exists (select 1 from reports where user_id = me and target_id = p_target_id and status = 'open') then raise exception 'Bạn đã báo cáo nội dung này, VHFresh đang xem xét.'; end if;
   insert into reports (user_id, target, target_id, reason, note) values (me, p_target, p_target_id, coalesce(private.clean(p_reason, 200), 'Khác'), private.clean(p_note, 1000));
   perform private.notify(me, 'system', 'Đã nhận báo cáo', 'Cảm ơn bạn. VHFresh sẽ xem xét báo cáo trong vòng 24 giờ.');
@@ -1303,6 +1403,7 @@ begin
     select * into c from conversations where shop_id = p_shop and buyer_id = v_buyer;
     if not found and not exists (select 1 from orders where shop_id = p_shop and buyer_id = v_buyer) then raise exception 'Khách này chưa từng liên hệ hoặc mua hàng của shop.'; end if;
   end if;
+  if exists (select 1 from conversations where shop_id = p_shop and buyer_id = v_buyer and blocked_by is not null) then raise exception 'Hội thoại đã bị chặn nên không gửi được tin.'; end if;
   insert into conversations (shop_id, buyer_id) values (p_shop, v_buyer) on conflict (shop_id, buyer_id) do update set last_at = clock_timestamp() returning * into c;
   if (select count(*) from messages where conversation_id = c.id and sender = v_side and created_at > now() - interval '1 minute') >= 30 then raise exception 'Bạn gửi tin quá nhanh, vui lòng chờ một chút.'; end if;
   insert into messages (conversation_id, sender, text, product_id, order_id, image)
@@ -1310,6 +1411,12 @@ begin
   if v_side = 'me' then update conversations set buyer_read_at = clock_timestamp() where id = c.id; else update conversations set shop_read_at = clock_timestamp() where id = c.id; end if;
   perform private.ping(v_buyer);
   perform private.ping(m) from private.managers(p_shop) m;
+  -- Không đưa nội dung tin nhắn vào thông báo đẩy
+  if v_side = 'shop' then
+    perform private.push(v_buyer, (select name from shops where id = p_shop), 'Bạn có tin nhắn mới', jsonb_build_object('chatShopId', p_shop));
+  else
+    perform private.push(m, 'Tin nhắn mới từ khách', 'Mở Kênh người bán để trả lời', jsonb_build_object('chatShopId', p_shop, 'chatBuyerId', v_buyer)) from private.managers(p_shop) m;
+  end if;
 end $$;
 
 create or replace function public.read_chat(p_shop text, p_buyer uuid) returns void language plpgsql security definer set search_path = public, pg_temp as $$
@@ -1500,35 +1607,18 @@ create or replace function public.admin_resolve_report(p_id uuid, p_action text)
 declare r reports; v_shop text;
 begin
   perform private.need_admin();
-  if p_action not in ('dismiss', 'removeProduct', 'suspendShop') then raise exception 'Thao tác không hợp lệ.'; end if;
+  if p_action not in ('dismiss', 'removeProduct', 'suspendShop', 'removeReview') then raise exception 'Thao tác không hợp lệ.'; end if;
   update reports set status = case p_action when 'dismiss' then 'dismissed' else 'actioned' end where id = p_id returning * into r;
   if not found then raise exception 'Không tìm thấy báo cáo.'; end if;
   if p_action = 'removeProduct' and r.target = 'product' then
     update products set banned = true where id = r.target_id returning shop_id into v_shop;
     perform private.notify((select owner_id from shops where id = v_shop), 'system', 'Sản phẩm bị gỡ', 'Một sản phẩm của shop bị gỡ do vi phạm quy định.');
-  elsif p_action = 'suspendShop' then
+  elsif p_action = 'removeReview' and r.target = 'review' then
+    perform private.remove_review(r.target_id::uuid);
+  elsif p_action = 'suspendShop' and r.target in ('shop', 'product') then
     perform public.admin_set_shop(case r.target when 'shop' then r.target_id else (select shop_id from products where id = r.target_id) end, 'suspended');
   end if;
 end $$;
-
-/* ---------- Quyền gọi hàm ---------- */
-
-do $$
-declare f record;
-begin
-  -- Postgres mặc định cho mọi người gọi hàm mới: thu hồi hết rồi cấp lại từng nhóm
-  for f in select p.oid::regprocedure as sig, n.nspname, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'private' or (n.nspname = 'public' and p.proname in (
-      'place_order','cancel_order','advance_order','request_return','resolve_return','check_in','spin_wheel','apply_referral','admin_adjust_wallet','save_subscription','update_subscription','cancel_subscription','run_subscription_now',
-      'get_catalog','get_mine','update_profile','save_address','delete_address','set_favorite','set_follow','save_voucher','set_flash_reminder','set_price_watch','read_notifications',
-      'add_review','rate_shop','reply_review','ask_question','answer_question','add_report','send_message','read_chat','register_shop','decorate_shop','save_product','set_product_hidden',
-      'create_voucher','delete_voucher','create_deal','delete_deal','register_flash','unregister_flash','admin_set_shop','admin_review_product','admin_resolve_report'))
-  loop
-    execute format('revoke execute on function %s from public, anon, authenticated', f.sig);
-    if f.nspname = 'public' then execute format('grant execute on function %s to authenticated', f.sig); end if;
-  end loop;
-end $$;
-grant execute on function public.get_catalog() to anon; -- khách chưa đăng nhập vẫn xem được hàng
 
 
 -- ===== 0004_platform.sql =====
@@ -1543,6 +1633,14 @@ drop policy if exists "VHFresh: tải lên thư mục của mình" on storage.ob
 create policy "VHFresh: tải lên thư mục của mình" on storage.objects for insert to authenticated
   with check (bucket_id = 'media' and (storage.foldername(name))[1] = (select auth.uid())::text);
 
+-- Để xóa ảnh của mình khi xóa tài khoản (muốn xóa thì phải liệt kê được).
+drop policy if exists "VHFresh: xem thư mục của mình" on storage.objects;
+create policy "VHFresh: xem thư mục của mình" on storage.objects for select to authenticated
+  using (bucket_id = 'media' and (storage.foldername(name))[1] = (select auth.uid())::text);
+drop policy if exists "VHFresh: xóa trong thư mục của mình" on storage.objects;
+create policy "VHFresh: xóa trong thư mục của mình" on storage.objects for delete to authenticated
+  using (bucket_id = 'media' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
 -- Cập nhật tức thì: app chỉ nghe bảng pings.
 do $$
 begin
@@ -1552,8 +1650,299 @@ begin
 end $$;
 
 -- Hẹn giờ: 5 phút một lần.
+create extension if not exists pg_net; -- gửi thông báo đẩy
 create extension if not exists pg_cron;
 select cron.schedule('vhfresh-jobs', '*/5 * * * *', 'select private.run_due_jobs()');
+
+
+-- ===== 0005_finance.sql =====
+-- VHFresh: chuyển khoản ngân hàng, phí sàn và đối soát với shop, rút tiền, cài đặt sàn, xóa tài khoản, chặn chat, thông báo đẩy.
+
+/* ---------- Thông báo đẩy ---------- */
+
+/* Gửi qua dịch vụ của Expo. Lỗi gửi không bao giờ được làm hỏng đơn hàng. */
+create or replace function private.push(p_user uuid, p_title text, p_body text, p_data jsonb default '{}') returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_messages jsonb;
+begin
+  select jsonb_agg(jsonb_build_object('to', token, 'title', p_title, 'body', p_body, 'sound', 'default', 'data', jsonb_strip_nulls(p_data)))
+    into v_messages from (select token from push_tokens where user_id = p_user order by updated_at desc limit 10) t;
+  if v_messages is null then return; end if;
+  perform net.http_post(url := 'https://exp.host/--/api/v2/push/send', body := v_messages);
+exception when others then
+  raise warning 'Không gửi được thông báo đẩy: %', sqlerrm;
+end $$;
+
+create or replace function public.register_push(p_token text, p_platform text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare me uuid := private.me();
+begin
+  if coalesce(p_token, '') !~ '^Expo(nent)?PushToken\[[^\]\s]{1,200}\]$' then raise exception 'Mã thiết bị không hợp lệ.'; end if;
+  insert into push_tokens (token, user_id, platform) values (p_token, me, private.clean(p_platform, 20))
+  on conflict (token) do update set user_id = excluded.user_id, platform = excluded.platform, updated_at = now();
+end $$;
+
+create or replace function public.unregister_push(p_token text) returns void language sql security definer set search_path = public, pg_temp as
+$$ delete from push_tokens where token = p_token and user_id = private.me() $$;
+
+/* ---------- Cài đặt sàn ---------- */
+
+create or replace function private.settings_json() returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object('freeshipThreshold', freeship_threshold, 'maxCoinPercent', max_coin_percent, 'orderCoinPercent', order_coin_percent,
+    'checkinRewards', to_jsonb(checkin_rewards), 'referralReward', referral_reward, 'subscriptionDiscount', subscription_discount,
+    'commissionPercent', commission_percent, 'returnDays', return_days, 'payoutMin', payout_min, 'bankExpireHours', bank_expire_hours, 'spinEnabled', spin_enabled,
+    'bank', bank)
+  from app_settings
+$$;
+
+create or replace function private.bank_json(p jsonb) returns jsonb language plpgsql immutable as $$
+begin
+  if coalesce(p->>'bin', '') !~ '^\d{6}$' or private.clean(p->>'name', 60) is null then raise exception 'Vui lòng chọn ngân hàng.'; end if;
+  if coalesce(p->>'account', '') !~ '^[0-9A-Za-z]{4,19}$' then raise exception 'Số tài khoản không hợp lệ.'; end if;
+  if private.clean(p->>'holder', 60) is null then raise exception 'Vui lòng nhập tên chủ tài khoản.'; end if;
+  return jsonb_build_object('bin', p->>'bin', 'name', private.clean(p->>'name', 60), 'account', p->>'account', 'holder', upper(private.clean(p->>'holder', 60)));
+end $$;
+
+create or replace function public.admin_save_settings(p jsonb) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform private.need_admin();
+  if (p->>'commissionPercent')::numeric not between 0 and 50 or (p->>'orderCoinPercent')::numeric not between 0 and 20 or (p->>'maxCoinPercent')::numeric not between 0 and 100
+    or (p->>'freeshipThreshold')::int < 0 or (p->>'referralReward')::int not between 0 and 1000000 then
+    raise exception 'Giá trị cài đặt không hợp lệ.';
+  end if;
+  update app_settings set
+    commission_percent = coalesce((p->>'commissionPercent')::numeric, commission_percent),
+    order_coin_percent = coalesce((p->>'orderCoinPercent')::numeric, order_coin_percent),
+    max_coin_percent = coalesce((p->>'maxCoinPercent')::numeric, max_coin_percent),
+    freeship_threshold = coalesce((p->>'freeshipThreshold')::int, freeship_threshold),
+    referral_reward = coalesce((p->>'referralReward')::int, referral_reward),
+    bank = case when not p ? 'bank' then bank when jsonb_typeof(p->'bank') = 'object' then private.bank_json(p->'bank') end;
+end $$;
+
+/* ---------- Chuyển khoản ngân hàng ---------- */
+
+/* Số tiền còn phải trả của một mã chuyển khoản (đơn đã hủy thì không tính). */
+create or replace function private.pay_due(p_code text) returns bigint language sql stable security definer set search_path = public, pg_temp as
+$$ select coalesce(sum(total), 0) from orders where pay_code = p_code and status = 'pending' and paid_at is null $$;
+
+/* Quản trị viên xác nhận đã thấy tiền trong tài khoản ngân hàng. Tiền thừa, hoặc tiền về sau khi đơn đã hủy, được cộng vào ví khách. */
+create or replace function public.admin_confirm_payment(p_code text, p_amount bigint) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare b bank_payments; o orders; v_due bigint := 0; v_extra bigint;
+begin
+  perform private.need_admin();
+  select * into b from bank_payments where code = upper(btrim(p_code)) for update;
+  if not found then raise exception 'Không tìm thấy mã chuyển khoản.'; end if;
+  if b.confirmed_at is not null then raise exception 'Mã này đã được xác nhận trước đó.'; end if;
+  if coalesce(p_amount, 0) <= 0 then raise exception 'Vui lòng nhập số tiền đã nhận.'; end if;
+  perform 1 from orders where pay_code = b.code order by id for update;
+  v_due := private.pay_due(b.code);
+  if p_amount < v_due then
+    raise exception 'Khách chuyển thiếu %. Hãy liên hệ khách chuyển thêm rồi xác nhận tổng số tiền.', private.vnd(v_due - p_amount);
+  end if;
+  update bank_payments set confirmed_at = now(), confirmed_by = auth.uid(), received = p_amount where code = b.code;
+  for o in update orders set paid_at = now() where pay_code = b.code and status = 'pending' and paid_at is null returning * loop
+    perform private.notify(o.buyer_id, 'order', 'Đã nhận thanh toán', 'VHFresh đã nhận tiền cho đơn ' || o.id || '. Đơn đang chờ người bán xác nhận.', o.id);
+    perform private.notify(m, 'order', 'Shop có đơn mới', 'Đơn ' || o.id || ' trị giá ' || private.vnd(o.total) || ' đã thanh toán, đang chờ bạn xác nhận.', o.id, o.shop_id) from private.managers(o.shop_id) m;
+  end loop;
+  v_extra := p_amount - v_due;
+  if v_extra > 0 then
+    if b.user_id is null then raise exception 'Tài khoản của khách đã xóa, hãy hoàn lại % qua ngân hàng.', private.vnd(v_extra); end if;
+    perform private.add_wallet(b.user_id, v_extra, case when v_due = 0 then 'Tiền chuyển khoản của đơn đã hủy ' else 'Tiền chuyển khoản thừa ' end || b.code);
+    perform private.notify(b.user_id, 'system', 'Ví VHFresh Pay được cộng tiền', 'Đã cộng ' || private.vnd(v_extra) || ' từ khoản chuyển ' || b.code || ' vào ví của bạn.');
+  end if;
+end $$;
+
+/* ---------- Đối soát với shop ----------
+   COD: shop đã cầm tiền khách trả. Trả trước (ví, chuyển khoản): sàn cầm tiền.
+   Phần giảm do sàn chịu (voucher sàn, Xu) luôn được bù cho shop; phí sàn tính trên tiền hàng sau khi trừ khuyến mãi của shop. */
+create or replace function private.commission(o public.orders) returns int language sql stable security definer set search_path = public, pg_temp as $$
+  select round((o.subtotal - greatest(0, o.discount - o.platform_discount)) * coalesce(o.commission_percent, (select commission_percent from app_settings)) / 100)::int
+$$;
+
+create or replace function private.settle_amount(o public.orders) returns int language sql stable security definer set search_path = public, pg_temp as $$
+  select (case when o.paid_at is not null then o.total else 0 end) + o.coins_used + o.platform_discount - private.commission(o)
+$$;
+
+create or replace function private.shop_balance(p_shop text) returns bigint language sql stable security definer set search_path = public, pg_temp as
+$$ select coalesce(sum(amount), 0)::bigint from shop_entries where shop_id = p_shop $$;
+
+create or replace function private.settle(p_order text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare o orders; v_amount int;
+begin
+  select * into o from orders where id = p_order and status = 'delivered' and settled_at is null for update;
+  if not found or o.return_request->>'status' = 'requested' then return; end if;
+  update orders set settled_at = now() where id = o.id;
+  if (select owner_id from shops where id = o.shop_id) is null then return; end if; -- shop của sàn: không đối soát với chính mình
+  v_amount := private.settle_amount(o);
+  insert into shop_entries (shop_id, amount, reason, order_id)
+  values (o.shop_id, v_amount, case when o.paid_at is null then 'Đơn COD ' else 'Đơn trả trước ' end || o.id || ' (phí sàn ' || private.vnd(private.commission(o)) || ')', o.id);
+  perform private.ping(m) from private.managers(o.shop_id) m;
+end $$;
+
+/* Gọi từ run_due_jobs: hết hạn trả hàng thì đối soát; quá hạn chuyển khoản thì hủy đơn. */
+create or replace function private.run_money_jobs() returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare r record;
+begin
+  for r in select o.id from orders o, app_settings c where o.status = 'delivered' and o.settled_at is null
+      and o.delivered_at < now() - make_interval(days => c.return_days) and o.return_request->>'status' is distinct from 'requested' order by o.delivered_at limit 1000 loop
+    begin
+      perform private.settle(r.id);
+    exception when others then raise warning 'Đối soát đơn % lỗi: %', r.id, sqlerrm;
+    end;
+  end loop;
+  for r in select o.id from orders o, app_settings c where o.status = 'pending' and o.payment = 'bank' and o.paid_at is null
+      and o.created_at < now() - make_interval(hours => c.bank_expire_hours) limit 500 loop
+    begin
+      perform private.do_cancel(r.id, 'system', 'Quá hạn chuyển khoản');
+    exception when others then raise warning 'Hủy đơn quá hạn % lỗi: %', r.id, sqlerrm;
+    end;
+  end loop;
+end $$;
+
+/* ---------- Rút tiền ---------- */
+
+/* p_shop null: rút từ ví của mình; có giá trị: rút số dư của shop. Trừ tiền ngay, bị từ chối thì trả lại. */
+create or replace function public.request_payout(p_shop text, p_amount bigint, p_bank jsonb) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare me uuid := private.me(); u profiles; v_bank jsonb := private.bank_json(p_bank); v_min int := (select payout_min from app_settings);
+begin
+  select * into u from profiles where id = me for update;
+  if p_amount is null or p_amount < v_min then raise exception 'Số tiền rút tối thiểu là %.', private.vnd(v_min); end if;
+  if (select count(*) from payouts where user_id = me and status = 'pending') >= 3 then raise exception 'Bạn đang có nhiều yêu cầu rút tiền chờ xử lý.'; end if;
+  if p_shop is null then
+    if u.wallet < p_amount then raise exception 'Số dư ví không đủ.'; end if;
+    perform private.add_wallet(me, -p_amount, 'Yêu cầu rút tiền về ' || (v_bank->>'name'));
+  else
+    perform 1 from shops where id = p_shop and owner_id = me for update;
+    if not found then raise exception 'Bạn không quản lý shop này.'; end if;
+    if private.shop_balance(p_shop) < p_amount then raise exception 'Số dư shop không đủ.'; end if;
+    insert into shop_entries (shop_id, amount, reason) values (p_shop, -p_amount, 'Yêu cầu rút tiền về ' || (v_bank->>'name'));
+  end if;
+  update profiles set bank_account = v_bank where id = me;
+  insert into payouts (user_id, shop_id, amount, bank) values (me, p_shop, p_amount, v_bank);
+  perform private.notify(a.id, 'system', 'Có yêu cầu rút tiền', 'Yêu cầu rút ' || private.vnd(p_amount) || ' đang chờ xử lý.') from profiles a where a.is_admin;
+end $$;
+
+create or replace function public.admin_resolve_payout(p_id uuid, p_paid boolean, p_note text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare r payouts;
+begin
+  perform private.need_admin();
+  select * into r from payouts where id = p_id for update;
+  if not found then raise exception 'Không tìm thấy yêu cầu rút tiền.'; end if;
+  if r.status <> 'pending' then raise exception 'Yêu cầu này đã được xử lý.'; end if;
+  if p_paid is null then raise exception 'Thao tác không hợp lệ.'; end if;
+  update payouts set status = case when p_paid then 'paid' else 'rejected' end, note = private.clean(p_note, 200), resolved_at = now() where id = r.id;
+  if not p_paid then
+    if r.shop_id is null then perform private.add_wallet(r.user_id, r.amount, 'Hoàn lại yêu cầu rút tiền bị từ chối');
+    else insert into shop_entries (shop_id, amount, reason) values (r.shop_id, r.amount, 'Hoàn lại yêu cầu rút tiền bị từ chối'); end if;
+  end if;
+  perform private.notify(r.user_id, 'system', case when p_paid then 'Đã chuyển tiền rút' else 'Yêu cầu rút tiền bị từ chối' end,
+    private.vnd(r.amount) || case when p_paid then ' đã được chuyển vào tài khoản ngân hàng của bạn.' else ' đã được trả lại số dư.' end || coalesce(' ' || private.clean(p_note, 200), ''));
+end $$;
+
+/* Ghi nhận shop nộp tiền cho sàn (số dư âm vì phí COD), hoặc điều chỉnh khác. */
+create or replace function public.admin_adjust_shop(p_shop text, p_amount bigint, p_reason text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_owner uuid;
+begin
+  perform private.need_admin();
+  select owner_id into v_owner from shops where id = p_shop for update;
+  if v_owner is null then raise exception 'Không tìm thấy shop đối tác.'; end if;
+  if coalesce(p_amount, 0) = 0 or private.clean(p_reason, 200) is null then raise exception 'Vui lòng nhập số tiền và lý do.'; end if;
+  insert into shop_entries (shop_id, amount, reason) values (p_shop, p_amount, private.clean(p_reason, 200));
+  perform private.notify(v_owner, 'system', 'Số dư shop thay đổi', private.vnd(p_amount) || ': ' || private.clean(p_reason, 200), null, p_shop);
+end $$;
+
+create or replace function private.payout_json(r public.payouts) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_strip_nulls(jsonb_build_object('id', r.id, 'shopId', r.shop_id, 'amount', r.amount, 'bank', r.bank, 'status', r.status, 'note', r.note, 'at', private.ms(r.created_at),
+    'name', coalesce((select name from shops where id = r.shop_id), (select name || ' · ' || coalesce(phone, '') from profiles where id = r.user_id), 'Tài khoản đã xóa')))
+$$;
+
+/* Phần tiền trong get_mine. */
+create or replace function private.finance_json(p_me uuid, p_admin boolean) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object(
+    'bankAccount', (select bank_account from profiles where id = p_me),
+    'payouts', (select coalesce(jsonb_agg(private.payout_json(r) order by r.created_at desc), '[]') from (select * from payouts where user_id = p_me order by created_at desc limit 50) r),
+    'shopFinance', (select coalesce(jsonb_object_agg(s.id, jsonb_build_object('balance', private.shop_balance(s.id),
+        'pending', (select coalesce(sum(private.settle_amount(o)), 0) from orders o where o.shop_id = s.id and o.status = 'delivered' and o.settled_at is null),
+        'entries', (select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', e.id::text, 'amount', e.amount, 'reason', e.reason, 'orderId', e.order_id, 'at', private.ms(e.created_at))) order by e.id desc), '[]')
+          from (select * from shop_entries where shop_id = s.id order by id desc limit 100) e))), '{}') from shops s where s.owner_id = p_me),
+    'adminPayments', case when p_admin then (select coalesce(jsonb_agg(jsonb_build_object('code', b.code, 'due', private.pay_due(b.code), 'at', private.ms(b.created_at),
+        'name', coalesce((select name || ' · ' || coalesce(phone, '') from profiles where id = b.user_id), 'Tài khoản đã xóa')) order by b.created_at desc), '[]')
+      from (select * from bank_payments where confirmed_at is null and created_at > now() - interval '30 days' order by created_at desc limit 300) b) else '[]'::jsonb end,
+    'adminPayouts', case when p_admin then (select coalesce(jsonb_agg(private.payout_json(r) order by r.status <> 'pending', r.created_at desc), '[]')
+      from (select * from payouts order by status <> 'pending', created_at desc limit 200) r) else '[]'::jsonb end)
+$$;
+
+/* ---------- Chặn hội thoại, gỡ đánh giá ---------- */
+
+create or replace function public.block_chat(p_shop text, p_buyer uuid, p_on boolean) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_side text := case when p_buyer is null then 'me' else 'shop' end; c conversations;
+begin
+  if v_side = 'shop' then perform private.need_shop(p_shop); end if;
+  select * into c from conversations where shop_id = p_shop and buyer_id = coalesce(p_buyer, private.me()) for update;
+  if not found then raise exception 'Chưa có hội thoại này.'; end if;
+  if c.blocked_by is not null and c.blocked_by <> v_side then raise exception 'Hội thoại đã bị bên kia chặn.'; end if;
+  update conversations set blocked_by = case when p_on then v_side end where id = c.id;
+  perform private.ping(c.buyer_id);
+  perform private.ping(m) from private.managers(p_shop) m;
+end $$;
+
+create or replace function private.remove_review(p_id uuid) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare r reviews;
+begin
+  update reviews set hidden = true where id = p_id and not hidden returning * into r;
+  if not found then return; end if;
+  update products set rating_sum = greatest(0, rating_sum - r.rating), rating_count = greatest(0, rating_count - 1) where id = r.product_id;
+end $$;
+
+/* ---------- Xóa tài khoản ---------- */
+
+create or replace function public.delete_account() returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare me uuid := private.me(); u profiles; s shops;
+begin
+  select * into u from profiles where id = me for update;
+  if u.is_admin then raise exception 'Tài khoản quản trị không tự xóa được. Hãy chuyển quyền quản trị trước.'; end if;
+  if exists (select 1 from orders o where o.buyer_id = me and (o.status in ('pending', 'packing', 'shipping') or (o.status = 'delivered' and o.return_request->>'status' = 'requested'))) then
+    raise exception 'Bạn còn đơn hàng chưa hoàn tất. Hãy nhận hoặc hủy đơn trước khi xóa tài khoản.';
+  end if;
+  if u.wallet > 0 then raise exception 'Ví còn %. Hãy rút hết tiền trước khi xóa tài khoản.', private.vnd(u.wallet); end if;
+  if exists (select 1 from payouts where user_id = me and status = 'pending') then raise exception 'Bạn còn yêu cầu rút tiền đang chờ xử lý.'; end if;
+  for s in select * from shops where owner_id = me for update loop
+    if exists (select 1 from orders o where o.shop_id = s.id and (o.status in ('pending', 'packing', 'shipping') or (o.status = 'delivered' and o.settled_at is null))) then
+      raise exception 'Shop của bạn còn đơn chưa hoàn tất hoặc chưa đối soát.';
+    end if;
+    if private.shop_balance(s.id) <> 0 then raise exception 'Số dư shop phải bằng 0 trước khi xóa tài khoản.'; end if;
+    update products set hidden = true, banned = true where shop_id = s.id;
+    update shops set status = 'suspended', name = 'Shop đã đóng ' || s.id, phone = null, description = '', cover = null, banners = '{}' where id = s.id;
+  end loop;
+  -- Giữ đơn hàng cho sổ sách nhưng bỏ thông tin cá nhân
+  update orders set address = jsonb_build_object('id', '', 'name', 'Tài khoản đã xóa', 'phone', '', 'detail', '', 'ward', '', 'district', '', 'province', address->>'province', 'isDefault', false),
+    note = null, invoice = null where buyer_id = me;
+  -- Nhớ dấu vết số điện thoại (đã băm) để không xóa rồi đăng ký lại nhằm lấy ưu đãi khách mới
+  if u.phone is not null then insert into private.deleted_phones values (private.phone_hash(u.phone)) on conflict do nothing; end if;
+  delete from auth.users where id = me;
+end $$;
+
+
+-- ===== 0006_grants.sql =====
+-- VHFresh: quyền gọi hàm. Luôn là file cuối; thêm hàm công khai mới thì thêm tên vào danh sách dưới đây.
+
+/* ---------- Quyền gọi hàm ---------- */
+
+do $$
+declare f record;
+begin
+  -- Postgres mặc định cho mọi người gọi hàm mới: thu hồi hết rồi cấp lại từng nhóm
+  for f in select p.oid::regprocedure as sig, n.nspname, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'private' or (n.nspname = 'public' and p.proname in (
+      'place_order','cancel_order','advance_order','request_return','resolve_return','check_in','spin_wheel','apply_referral','admin_adjust_wallet','save_subscription','update_subscription','cancel_subscription','run_subscription_now',
+      'get_catalog','get_mine','update_profile','save_address','delete_address','set_favorite','set_follow','save_voucher','set_flash_reminder','set_price_watch','read_notifications',
+      'add_review','rate_shop','reply_review','ask_question','answer_question','add_report','send_message','read_chat','register_shop','decorate_shop','save_product','set_product_hidden',
+      'create_voucher','delete_voucher','create_deal','delete_deal','register_flash','unregister_flash','admin_set_shop','admin_review_product','admin_resolve_report',
+      'register_push','unregister_push','admin_save_settings','admin_confirm_payment','request_payout','admin_resolve_payout','admin_adjust_shop','block_chat','delete_account'))
+  loop
+    execute format('revoke execute on function %s from public, anon, authenticated', f.sig);
+    if f.nspname = 'public' then execute format('grant execute on function %s to authenticated', f.sig); end if;
+  end loop;
+end $$;
+grant execute on function public.get_catalog() to anon; -- khách chưa đăng nhập vẫn xem được hàng
 
 
 -- ===== seed.sql =====

@@ -34,6 +34,13 @@
           "cameraPermission": "VHFresh cần dùng camera để quét mã QR sản phẩm và shop.",
           "recordAudioAndroid": false
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#256a34",
+          "defaultChannel": "default"
+        }
       ]
     ],
     "scheme": "vhfresh",

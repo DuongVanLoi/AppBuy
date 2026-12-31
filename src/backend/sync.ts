@@ -1,6 +1,6 @@
-import type { ChatMessage, Deal, FlashEntry, Order, Product, Question, Shop, ShopRating, Voucher } from '../data/types';
+import type { ChatMessage, Deal, FlashEntry, Order, Product, Question, Settings, Shop, ShopRating, Voucher } from '../data/types';
 import type { Action, State } from '../store/AppStore';
-import { call, upload, uploadAll } from './client';
+import { call, deleteAccount, upload, uploadAll } from './client';
 
 type CatalogDto = {
   shops: Shop[];
@@ -10,15 +10,17 @@ type CatalogDto = {
   deals: Deal[];
   flash: FlashEntry[];
   shopRatings: Record<string, ShopRating[]>;
+  settings: Settings;
 };
 
-type Thread = { key: string; shopId: string; buyerName: string; buyerReadAt: number | null; shopReadAt: number | null; messages: ChatMessage[] };
+type Thread = { key: string; shopId: string; buyerName: string; buyerReadAt: number | null; shopReadAt: number | null; blockedBy?: ChatMessage['from']; messages: ChatMessage[] };
 type MineDto = Partial<State> & { threads: Thread[] };
 
 export async function fetchCatalog(): Promise<Partial<State>> {
   const c = await call<CatalogDto>('get_catalog');
   return {
     server: { products: c.products, shops: c.shops },
+    settings: c.settings,
     customShops: c.shops.filter((s) => s.ownerId),
     questions: c.questions,
     shopVouchers: c.vouchers,
@@ -36,6 +38,7 @@ export async function fetchMine(): Promise<Partial<State>> {
     chats: Object.fromEntries(threads.map((t) => [t.key, t.messages])),
     chatRead: Object.fromEntries(threads.map((t) => [t.key, { buyer: t.buyerReadAt ?? 0, shop: t.shopReadAt ?? 0 }])),
     chatNames: Object.fromEntries(threads.map((t) => [t.key, t.buyerName])),
+    chatBlocked: Object.fromEntries(threads.flatMap((t) => (t.blockedBy ? [[t.key, t.blockedBy]] : []))),
   };
 }
 
@@ -44,6 +47,7 @@ export const EMPTY_MINE: Partial<State> = {
   user: null, coins: 0, wallet: 0, coinHistory: [], walletHistory: [], checkins: [], spins: [], lastSpinDay: null, invoiceInfo: null,
   referredBy: null, referralRewarded: false, invited: [], addresses: [], favorites: [], followedShops: [], savedVouchers: [], flashReminders: [],
   priceWatch: [], subscriptions: [], notifications: [], orders: [], shopOrders: [], adminOrders: [], reports: [], chats: {}, chatRead: {}, chatNames: {}, sellerShopId: null,
+  bankAccount: null, payouts: [], shopFinance: {}, adminPayments: [], adminPayouts: [], chatBlocked: {},
 } satisfies { [K in keyof State]?: State[K] } & { orders: Order[] };
 
 /** Khóa hội thoại phía shop là "shopId~buyerId", phía người mua là "shopId". */
@@ -160,10 +164,24 @@ export function serverCall(a: Action, s: State): (() => Promise<unknown>) | null
       return () => call('admin_review_product', { p_id: a.id, p_review: a.review });
     case 'admin/report':
       return () => call('admin_resolve_report', { p_id: a.id, p_action: a.action });
+    case 'settings/save':
+      return () => call('admin_save_settings', { p: a.patch });
+    case 'payment/confirm':
+      return () => call('admin_confirm_payment', { p_code: a.code, p_amount: a.amount });
+    case 'payout/request':
+      return () => call('request_payout', { p_shop: a.shopId, p_amount: a.amount, p_bank: a.bank });
+    case 'payout/resolve':
+      return () => call('admin_resolve_payout', { p_id: a.id, p_paid: a.paid, p_note: a.note ?? null });
+    case 'shopBalance/adjust':
+      return () => call('admin_adjust_shop', { p_shop: a.shopId, p_amount: a.amount, p_reason: a.reason });
+    case 'chat/block':
+      return () => call('block_chat', { ...splitKey(a.key), p_on: a.on });
+    case 'account/delete':
+      return deleteAccount;
     default:
       return null;
   }
 }
 
 /** Các action chỉ có ý nghĩa với dữ liệu mẫu: khi có máy chủ thì bỏ qua, vì máy chủ tự làm phần việc đó. */
-export const MOCK_ONLY = new Set<Action['type']>(['tick', 'orders/place', 'orders/reviewed', 'wallet/topup', 'referral/simulate', 'referral/apply', 'spin/result', 'shop/register', 'shop/update', 'login']);
+export const MOCK_ONLY = new Set<Action['type']>(['tick', 'orders/place', 'orders/reviewed', 'wallet/topup', 'referral/simulate', 'referral/apply', 'spin/result', 'shop/register', 'shop/update', 'login', 'finance/settleNow']);

@@ -39,11 +39,13 @@ update public.profiles set is_admin = true where phone = '0900000001';
 
 Quản trị viên quản lý shop VHFresh Official trong **Kênh người bán**, và duyệt shop, sản phẩm, báo cáo trong **Tôi > Quản trị sàn**.
 
+**Nhận chuyển khoản:** vào **Quản trị sàn > Cài đặt**, bật "Nhận chuyển khoản ngân hàng" và nhập tài khoản. Chưa nhập thì khách không thấy cách trả này. Trước khi mở bán, tự quét thử mã QR và chuyển một khoản nhỏ để chắc chắn tiền về đúng tài khoản.
+
 ## 6. Xem lại trước khi mở bán
 
 - **Tồn kho:** đang đặt tạm 50 cho mỗi phân loại. Sửa theo kho thật.
 - **Giá, voucher, combo của VHFresh:** lấy từ dữ liệu ban đầu, voucher hết hạn sau 30 ngày kể từ lúc cài.
-- **Các khoản thưởng tốn tiền thật** (1 Xu = 1đ khi khách trả tiền), sửa trong bảng `app_settings`:
+- **Các khoản thưởng tốn tiền thật** (1 Xu = 1đ khi khách trả tiền), sửa trong **Quản trị sàn > Cài đặt**. Các mục còn lại sửa trong bảng `app_settings`; app tự đọc số mới:
 
 | Cột | Mặc định | Ý nghĩa |
 |---|---|---|
@@ -55,8 +57,28 @@ Quản trị viên quản lý shop VHFresh Official trong **Kênh người bán*
 | `subscription_discount` | 5 | % giảm khi mua định kỳ |
 | `freeship_threshold` | 1000000 | Đơn từ mức này miễn phí ship |
 | `auto_complete_days` | 10 | Tự hoàn tất đơn nếu khách không bấm "Đã nhận hàng" |
+| `commission_percent` | 5 | Phí sàn thu của shop đối tác |
+| `return_days` | 7 | Số ngày được trả hàng; hết hạn thì đối soát cho shop |
+| `bank_expire_hours` | 24 | Đơn chuyển khoản tự hủy nếu chưa nhận tiền |
+| `payout_min` | 50000 | Số tiền rút tối thiểu |
 
-  Một số con số này cũng ghi sẵn trong app (ngưỡng freeship, mức Xu tối đa, thưởng giới thiệu, điểm danh). Đổi trong bảng thì sửa cả app, nếu không màn hình sẽ hiện số cũ; số tiền tính theo máy chủ.
+- **Điều khoản và Chính sách bảo mật** trong app là bản nháp. Nhờ người phụ trách pháp lý đọc, bổ sung tên pháp nhân, mã số thuế, địa chỉ trong `src/data/legal.ts`, rồi đổi `LEGAL_DRAFT` thành `false`.
+
+## 7. Tiền của shop đối tác
+
+- **Đơn trả trước** (ví, chuyển khoản): sàn giữ tiền. Hết hạn trả hàng, shop được cộng tiền hàng và phí ship, trừ phí sàn.
+- **Đơn COD:** shop tự thu tiền khách nên chỉ bị trừ phí sàn. Số dư shop có thể âm; khi shop nộp tiền thì ghi vào **Quản trị sàn > Tiền > Điều chỉnh số dư shop**.
+- Voucher sàn, giảm giá mua định kỳ và Xu do sàn chịu, được bù lại cho shop. Voucher shop, combo, Flash Sale và miễn phí ship của đơn lớn do shop chịu.
+- App chỉ ghi sổ, **không tự chuyển tiền**. Quản trị viên chuyển trong app ngân hàng trước, rồi mới bấm "Đã nhận tiền" / "Đã chuyển".
+
+## 8. Thông báo đẩy
+
+Phần code đã có. Cần bản app tự build, Expo Go không nhận được:
+
+1. Chạy `npx eas-cli@latest init` trong thư mục `mobile` để gắn mã dự án vào `app.json`.
+2. Android: tạo dự án Firebase, tải `google-services.json` và nạp khóa FCM V1 theo [hướng dẫn của Expo](https://docs.expo.dev/push-notifications/fcm-credentials/).
+3. iOS: cần tài khoản Apple Developer, EAS tự tạo khóa khi build.
+4. Build rồi cài lên máy thật: `npx eas-cli@latest build`.
 
 ## Quy tắc đang áp dụng
 
@@ -68,10 +90,9 @@ Quản trị viên quản lý shop VHFresh Official trong **Kênh người bán*
 
 ## Chưa có
 
-- Cổng VNPay, MoMo, ZaloPay: bản nối máy chủ chỉ nhận COD và số dư ví.
+- Cổng VNPay, MoMo, ZaloPay: bản nối máy chủ nhận COD, số dư ví và chuyển khoản (quản trị viên tự đối chiếu).
 - Kết nối GHN / GHTK: người bán tự tạo vận đơn rồi nhập mã.
-- Thông báo đẩy khi app đang đóng.
-- Rút tiền / đối soát tự động cho người bán.
+- Tự nhận biết tiền về từ ngân hàng: cần dịch vụ như Casso, SePay hoặc cổng thanh toán.
 
 ## Dành cho lập trình viên
 
@@ -79,7 +100,7 @@ Quản trị viên quản lý shop VHFresh Official trong **Kênh người bán*
 npm run backend:test
 ```
 
-Chạy 23 bài kiểm thử trên PostgreSQL ngay trong Node, không cần Supabase.
+Chạy 37 bài kiểm thử trên PostgreSQL ngay trong Node, không cần Supabase.
 
 ```powershell
 npm run backend:dev

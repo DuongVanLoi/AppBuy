@@ -1,13 +1,15 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { isRemote } from '../backend/client';
+import { registerPush } from '../backend/push';
 import { SmallBtn } from '../components/OrderActions';
 import { OrderCard, STATUS_LABEL } from '../components/OrderCard';
 import { FeedbackPanel } from '../components/seller/FeedbackPanel';
+import { FinancePanel } from '../components/seller/FinancePanel';
 import { FlashPanel } from '../components/seller/FlashPanel';
 import { PromosPanel } from '../components/seller/PromosPanel';
 import { StatsPanel } from '../components/seller/StatsPanel';
@@ -18,11 +20,12 @@ import { unreadIn, useStore } from '../store/AppStore';
 import { colors, fonts, themed } from '../theme';
 import { previewText, timeLabel } from '../utils/chat';
 import { printPackingSlips } from '../utils/export';
+import { isUnpaid } from '../utils/finance';
 import { compact, vnd } from '../utils/format';
 
 // Kênh người bán. Mỗi lúc quản lý một shop: shop người dùng đăng ký, shop của sàn (quản trị viên), hoặc shop mẫu để thử.
 
-type Tab = 'orders' | 'products' | 'promos' | 'chat' | 'feedback' | 'stats';
+type Tab = 'orders' | 'products' | 'promos' | 'chat' | 'feedback' | 'stats' | 'finance';
 type Filter = OrderStatus | 'return';
 
 export default function SellerScreen() {
@@ -32,6 +35,11 @@ export default function SellerScreen() {
   const [printError, setPrintError] = useState('');
   const [shipId, setShipId] = useState<string | null>(null); // đơn đang nhập mã vận đơn
   const [shipCode, setShipCode] = useState('');
+
+  const hasShop = !!shop;
+  useEffect(() => {
+    if (hasShop) registerPush(true); // báo đơn mới và tin nhắn của khách
+  }, [hasShop]);
 
   if (!shop) {
     return (
@@ -48,7 +56,7 @@ export default function SellerScreen() {
     setPrintError('');
     printPackingSlips(list, shop).catch((e: Error) => setPrintError(e.message));
   };
-  const orders = (isRemote ? state.shopOrders : state.orders).filter((o) => o.shopId === shopId);
+  const orders = (isRemote ? state.shopOrders : state.orders).filter((o) => o.shopId === shopId && !isUnpaid(o)); // đơn chờ chuyển khoản chưa phải việc của shop
   const revenue = orders.filter((o) => o.status === 'delivered').reduce((s, o) => s + o.total, 0);
   const myProducts = catalog.all.filter((p) => p.shopId === shopId);
   const returns = orders.filter((o) => o.returnRequest?.status === 'requested');
@@ -73,6 +81,7 @@ export default function SellerScreen() {
     ['chat', 'Tin nhắn', chatUnread],
     ['feedback', 'Đánh giá & Hỏi đáp', openQuestions],
     ['stats', 'Thống kê', 0],
+    ['finance', 'Tài chính', 0],
   ];
 
   return (
@@ -233,7 +242,7 @@ export default function SellerScreen() {
                   {o.cancel ? (
                     <View style={styles.returnBox}>
                       <Text style={styles.returnText}>
-                        {o.cancel.by === 'seller' ? 'Shop hủy' : 'Người mua hủy'} · Lý do: {o.cancel.reason}
+                        {o.cancel.by === 'seller' ? 'Shop hủy' : o.cancel.by === 'system' ? 'Hệ thống hủy' : 'Người mua hủy'} · Lý do: {o.cancel.reason}
                       </Text>
                     </View>
                   ) : null}
@@ -333,6 +342,7 @@ export default function SellerScreen() {
 
       {tab === 'feedback' ? <FeedbackPanel products={myProducts} /> : null}
       {tab === 'stats' ? <StatsPanel orders={orders} shopName={shop.name} /> : null}
+      {tab === 'finance' ? <FinancePanel key={shopId} shop={shop} /> : null}
     </ScrollView>
   );
 }

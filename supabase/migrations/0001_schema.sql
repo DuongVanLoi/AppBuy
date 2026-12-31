@@ -371,6 +371,72 @@ union all
 select unnest(array['TP. Hồ Chí Minh','Đồng Nai','Tây Ninh','Vĩnh Long','Đồng Tháp','Cà Mau','An Giang','Cần Thơ']), 'nam'
 on conflict do nothing;
 
+-- ---------- Tiền, thông báo đẩy, xóa tài khoản (thêm sau; viết kiểu chạy lại được trên dự án đã cài) ----------
+alter table public.app_settings add column if not exists commission_percent numeric not null default 5;    -- phí sàn thu của shop đối tác
+alter table public.app_settings add column if not exists payout_min int not null default 50000;
+alter table public.app_settings add column if not exists bank_expire_hours int not null default 24;
+alter table public.app_settings add column if not exists bank jsonb;                                       -- tài khoản nhận tiền; trống = tắt chuyển khoản
+
+alter table public.profiles add column if not exists bank_account jsonb;
+alter table public.profiles add column if not exists returning_user boolean not null default false;        -- từng xóa tài khoản với số này
+alter table public.conversations add column if not exists blocked_by text check (blocked_by in ('me', 'shop'));
+alter table public.reviews add column if not exists hidden boolean not null default false;
+
+alter table public.orders add column if not exists pay_code text;
+alter table public.orders add column if not exists paid_at timestamptz;                                    -- trả trước (ví, chuyển khoản); COD luôn trống
+alter table public.orders add column if not exists platform_discount int not null default 0;               -- phần giảm do sàn chịu
+alter table public.orders add column if not exists commission_percent numeric;
+alter table public.orders add column if not exists settled_at timestamptz;
+update public.orders set paid_at = created_at where payment = 'wallet' and paid_at is null;
+alter table public.orders drop constraint if exists orders_payment_check;
+alter table public.orders add constraint orders_payment_check check (payment in ('cod', 'wallet', 'bank'));
+create index if not exists orders_pay_idx on public.orders (pay_code) where pay_code is not null;
+create index if not exists orders_settle_idx on public.orders (delivered_at) where status = 'delivered' and settled_at is null;
+alter table public.reports drop constraint if exists reports_target_check;
+alter table public.reports add constraint reports_target_check check (target in ('product', 'shop', 'review'));
+
+create table if not exists public.bank_payments (
+  code text primary key,
+  user_id uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  confirmed_at timestamptz,
+  confirmed_by uuid references public.profiles (id) on delete set null,
+  received bigint
+);
+
+create table if not exists public.shop_entries (
+  id bigint generated always as identity primary key,
+  shop_id text not null references public.shops (id),
+  amount bigint not null,
+  reason text not null,
+  order_id text unique references public.orders (id),   -- mỗi đơn chỉ đối soát một lần
+  created_at timestamptz not null default now()
+);
+create index if not exists shop_entries_idx on public.shop_entries (shop_id, id desc);
+
+create table if not exists public.payouts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.profiles (id) on delete set null,
+  shop_id text references public.shops (id),            -- null = rút từ ví người mua
+  amount bigint not null check (amount > 0),
+  bank jsonb not null,
+  status text not null default 'pending' check (status in ('pending', 'paid', 'rejected')),
+  note text,
+  created_at timestamptz not null default now(),
+  resolved_at timestamptz
+);
+create index if not exists payouts_idx on public.payouts (user_id, created_at desc);
+
+create table if not exists public.push_tokens (
+  token text primary key,
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  platform text,
+  updated_at timestamptz not null default now()
+);
+create index if not exists push_tokens_idx on public.push_tokens (user_id);
+
+create table if not exists private.deleted_phones (hash bytea primary key);
+
 -- Khóa toàn bộ bảng: bật RLS và thu hồi mọi quyền của app.
 do $$
 declare t text;

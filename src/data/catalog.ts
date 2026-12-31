@@ -207,8 +207,6 @@ export const shippingMethods = [
   { id: 'saving', name: 'Tiết kiệm', eta: 'Nhận hàng sau 4-6 ngày', fee: 15000 },
 ];
 
-export const FREESHIP_THRESHOLD = 1000000; // giống web: miễn phí giao hàng cho đơn từ 1.000.000đ
-
 /** Giá Flash Sale cho mức giảm `percent`, tính trên giá niêm yết của phân loại đầu tiên (unitPrice áp cùng tỉ lệ cho mọi phân loại). */
 export function flashPriceFor(p: Product, percent: number): number {
   return round(listPrice(p.variants[0]) * (1 - percent / 100));

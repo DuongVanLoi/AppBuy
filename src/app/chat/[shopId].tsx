@@ -11,6 +11,7 @@ import { ChatBubble } from '../../components/ChatBubble';
 import { minPrice } from '../../data/catalog';
 import { autoReply, QUICK_QUESTIONS, SELLER_QUICK_REPLIES } from '../../data/chatbot';
 import type { ChatMessage } from '../../data/types';
+import { confirm } from '../../components/OrderActions';
 import { Empty } from '../../components/ui';
 import { useStore } from '../../store/AppStore';
 import { colors, fonts, themed } from '../../theme';
@@ -35,6 +36,7 @@ export default function ChatScreen() {
   // Mỗi khách của shop là một hội thoại riêng
   const key = chatKey(shopId, asSeller ? params.buyerId : undefined);
   const messages = state.chats[key] ?? [];
+  const blockedBy = state.chatBlocked[key];
   const [text, setText] = useState('');
   const [typing, setTyping] = useState(false);
   const [attachProduct, setAttachProduct] = useState(params.productId);
@@ -98,13 +100,26 @@ export default function ChatScreen() {
       <Stack.Screen
         options={{
           title,
-          headerRight: asSeller
-            ? undefined
-            : () => (
-                <Pressable onPress={() => router.push({ pathname: '/shop/[id]', params: { id: shopId } })} hitSlop={10}>
+          headerRight: () => (
+            <View style={{ flexDirection: 'row', gap: 16 }}>
+              {messages.length && !blockedBy ? (
+                <Pressable
+                  accessibilityLabel={asSeller ? 'Chặn khách này' : 'Chặn shop này'}
+                  hitSlop={8}
+                  onPress={() =>
+                    confirm(asSeller ? 'Chặn khách này?' : 'Chặn shop này?', 'Hai bên không nhắn tin được cho nhau đến khi bạn bỏ chặn.', () => dispatch({ type: 'chat/block', key, side: me, on: true }))
+                  }
+                >
+                  <Ionicons name="ban-outline" size={21} color={colors.ink3} />
+                </Pressable>
+              ) : null}
+              {asSeller ? null : (
+                <Pressable onPress={() => router.push({ pathname: '/shop/[id]', params: { id: shopId } })} hitSlop={8} accessibilityLabel="Xem shop">
                   <Ionicons name="storefront-outline" size={22} color={colors.green700} />
                 </Pressable>
-              ),
+              )}
+            </View>
+          ),
         }}
       />
       {asSeller ? (
@@ -136,6 +151,17 @@ export default function ChatScreen() {
         }
       />
 
+      {blockedBy ? (
+        <View style={[styles.blocked, { paddingBottom: insets.bottom + 14 }]}>
+          <Text style={styles.blockedText}>{blockedBy === me ? 'Bạn đã chặn hội thoại này.' : 'Bên kia đã ngừng nhận tin nhắn trong hội thoại này.'}</Text>
+          {blockedBy === me ? (
+            <Pressable onPress={() => dispatch({ type: 'chat/block', key, side: me, on: false })} hitSlop={8}>
+              <Text style={styles.unblock}>Bỏ chặn</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : (
+      <>
       {/* Sản phẩm / đơn hàng đang hỏi */}
       {product || order ? (
         <View style={styles.attach}>
@@ -194,12 +220,17 @@ export default function ChatScreen() {
           <Ionicons name="send" size={20} color={text.trim() ? colors.green700 : colors.line} />
         </Pressable>
       </View>
+      </>
+      )}
     </KeyboardAvoidingView>
   );
 }
 
 const styles = themed(() =>
   StyleSheet.create({
+  blocked: { backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.line, padding: 14, alignItems: 'center', gap: 6 },
+  blockedText: { fontFamily: fonts.regular, fontSize: 13, color: colors.ink3, textAlign: 'center' },
+  unblock: { fontFamily: fonts.semibold, fontSize: 14, color: colors.green700 },
   sellerBar: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.honey50, paddingHorizontal: 12, paddingVertical: 6 },
   sellerBarText: { fontFamily: fonts.medium, fontSize: 12, color: colors.honey },
   notice: { fontFamily: fonts.regular, fontSize: 12, color: colors.ink3, textAlign: 'center', backgroundColor: colors.honey50, padding: 10, borderRadius: 8, marginBottom: 4 },

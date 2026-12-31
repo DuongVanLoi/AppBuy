@@ -1,8 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { registerPush } from '../backend/push';
 import { Button } from '../components/ui';
 import { paymentName } from '../data/payments';
 import type { PaymentMethod } from '../data/types';
@@ -11,6 +12,10 @@ import { vnd } from '../utils/format';
 
 export default function OrderSuccess() {
   const { total, count, payment } = useLocalSearchParams<{ total: string; count: string; payment: PaymentMethod }>();
+  // Lúc người mua muốn biết tin về đơn nhất, nên xin quyền thông báo ở đây
+  useEffect(() => {
+    registerPush(true);
+  }, []);
   return (
     <View style={styles.wrap}>
       <View style={styles.circle}>

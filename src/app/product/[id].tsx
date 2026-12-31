@@ -10,8 +10,8 @@ import { ProductQA } from '../../components/ProductQA';
 import { ProductVideo } from '../../components/ProductVideo';
 import { CartButton, Countdown, Empty, flashSaleEnd, Price, Stars, Tag } from '../../components/ui';
 import { SheetMode, VariantSheet } from '../../components/VariantSheet';
-import { FREESHIP_THRESHOLD, minOriginal, minPrice, unitPrice } from '../../data/catalog';
-import { SUBSCRIPTION_DISCOUNT, useStore } from '../../store/AppStore';
+import { minOriginal, minPrice, unitPrice } from '../../data/catalog';
+import { reviewKey, useStore } from '../../store/AppStore';
 import { colors, fonts, radius, themed } from '../../theme';
 import { compact, discountPercent, formatDate, ratingText, vnd } from '../../utils/format';
 
@@ -169,7 +169,7 @@ export default function ProductScreen() {
           <Pressable style={styles.lineRow} onPress={() => router.push({ pathname: '/subscribe/[productId]', params: { productId: product.id } })}>
             <Text style={styles.lineLabel}>Mua định kỳ</Text>
             <Text style={styles.lineValue} numberOfLines={1}>
-              <Ionicons name="repeat" size={14} color={colors.green700} /> Tự giao lại mỗi tuần / tháng, giảm thêm {SUBSCRIPTION_DISCOUNT}%
+              <Ionicons name="repeat" size={14} color={colors.green700} /> Tự giao lại mỗi tuần / tháng, giảm thêm {state.settings.subscriptionDiscount}%
             </Text>
             <Ionicons name="chevron-forward" size={18} color={colors.ink3} />
           </Pressable>
@@ -201,7 +201,7 @@ export default function ProductScreen() {
                 <Ionicons name="car-outline" size={14} color={colors.green700} /> Gửi từ {product.location}
               </Text>
               <Text style={[styles.lineValue, { color: colors.green700, marginTop: 2 }]}>
-                Miễn phí vận chuyển cho đơn từ {vnd(FREESHIP_THRESHOLD)}
+                Miễn phí vận chuyển cho đơn từ {vnd(state.settings.freeshipThreshold)}
               </Text>
             </View>
           </View>
@@ -253,7 +253,10 @@ export default function ProductScreen() {
                 <View style={styles.avatar}>
                   <Ionicons name="person" size={14} color={colors.white} />
                 </View>
-                <Text style={styles.reviewUser}>{r.user}</Text>
+                <Text style={[styles.reviewUser, { flex: 1 }]}>{r.user}</Text>
+                <Pressable hitSlop={8} accessibilityLabel="Báo cáo đánh giá" onPress={() => router.push({ pathname: '/report', params: { target: 'review', id: reviewKey(product.id, r), name: r.user } })}>
+                  <Ionicons name="flag-outline" size={15} color={colors.ink3} />
+                </Pressable>
               </View>
               <Stars value={r.rating} />
               <Text style={styles.meta}>

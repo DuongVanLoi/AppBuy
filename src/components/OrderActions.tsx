@@ -5,8 +5,9 @@ import { Alert, Platform, Pressable, StyleSheet, Text } from 'react-native';
 import type { Order } from '../data/types';
 import { useStore } from '../store/AppStore';
 import { colors, fonts, themed } from '../theme';
+import { deliveredAt, isUnpaid } from '../utils/finance';
 
-function confirm(title: string, msg: string, onYes: () => void) {
+export function confirm(title: string, msg: string, onYes: () => void) {
   if (Platform.OS === 'web') {
     if (globalThis.confirm?.(`${title}\n${msg}`) ?? true) onYes();
     return;
@@ -17,18 +18,15 @@ function confirm(title: string, msg: string, onYes: () => void) {
   ]);
 }
 
-const RETURN_DAYS = 7;
-
-/** Còn trong hạn trả hàng 7 ngày kể từ lúc giao thành công. */
-export function canRequestReturn(order: Order): boolean {
-  if (order.status !== 'delivered' || order.returnRequest) return false;
-  const deliveredAt = order.timeline.find((t) => t.status === 'delivered')?.at ?? order.createdAt;
-  return Date.now() - deliveredAt < RETURN_DAYS * 24 * 3600 * 1000;
+/** Còn trong hạn trả hàng kể từ lúc giao thành công. */
+export function canRequestReturn(order: Order, returnDays: number): boolean {
+  if (order.status !== 'delivered' || order.returnRequest || order.settledAt) return false;
+  return Date.now() - deliveredAt(order) < returnDays * 24 * 3600 * 1000;
 }
 
 /** Nút thao tác của người mua cho một đơn hàng. */
 export function OrderActions({ order }: { order: Order }) {
-  const { dispatch } = useStore();
+  const { dispatch, state } = useStore();
   const buyAgain = () => {
     for (const i of order.items) dispatch({ type: 'cart/add', productId: i.productId, variantId: i.variantId, qty: i.qty });
     router.push('/cart');
@@ -39,6 +37,7 @@ export function OrderActions({ order }: { order: Order }) {
         <>
           <SmallBtn title="Liên hệ Shop" onPress={() => router.push({ pathname: '/chat/[shopId]', params: { shopId: order.shopId, orderId: order.id } })} />
           <SmallBtn title="Hủy đơn" onPress={() => router.push({ pathname: '/cancel/[orderId]', params: { orderId: order.id } })} />
+          {isUnpaid(order) ? <SmallBtn primary title="Thanh toán" onPress={() => router.push({ pathname: '/pay/[code]', params: { code: order.payCode! } })} /> : null}
         </>
       );
     case 'packing':
@@ -62,7 +61,7 @@ export function OrderActions({ order }: { order: Order }) {
     case 'delivered':
       return (
         <>
-          {canRequestReturn(order) ? (
+          {canRequestReturn(order, state.settings.returnDays) ? (
             <SmallBtn title="Trả hàng/Hoàn tiền" onPress={() => router.push({ pathname: '/return/[orderId]', params: { orderId: order.id } })} />
           ) : null}
           {order.returnRequest?.status === 'requested' ? <SmallBtn title="Đang xử lý trả hàng" onPress={() => router.push({ pathname: '/order/[id]', params: { id: order.id } })} /> : null}

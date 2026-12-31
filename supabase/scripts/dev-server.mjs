@@ -71,6 +71,16 @@ async function handle(req, url, body) {
     files.set(path, { body, type: req.headers['content-type'] });
     return [200, { Id: randomUUID(), Key: `media/${path}` }];
   }
+  // Liệt kê và xóa ảnh của mình (khi xóa tài khoản), theo đúng quyền trên storage.objects
+  if (url.pathname === '/storage/v1/object/list/media') {
+    const rows = await t.as(userOf(req), `select name from storage.objects where bucket_id = 'media' and name like $1`, [`${json().prefix}/%`]);
+    return [200, rows.map((r) => ({ name: r.name.split('/').pop() }))];
+  }
+  if (url.pathname === '/storage/v1/object/media' && req.method === 'DELETE') {
+    const rows = await t.as(userOf(req), `delete from storage.objects where bucket_id = 'media' and name = any ($1) returning name`, [json().prefixes]);
+    for (const r of rows) files.delete(r.name);
+    return [200, rows];
+  }
   return [404, { message: 'not found' }];
 }
 

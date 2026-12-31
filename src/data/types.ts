@@ -89,7 +89,7 @@ export type Question = { id: string; user: string; text: string; at: number; ans
 
 export type Report = {
   id: string;
-  target: 'product' | 'shop';
+  target: 'product' | 'shop' | 'review';
   targetId: string;
   reason: string;
   note?: string;
@@ -173,13 +173,41 @@ export type Order = {
   coinsUsed?: number;
   dealDiscount?: number; // giảm từ combo mua nhiều
   returnRequest?: ReturnRequest;
-  cancel?: { by: 'buyer' | 'seller'; reason: string };
+  cancel?: { by: 'buyer' | 'seller' | 'system'; reason: string };
   tracking?: { carrier: string; code: string };
   refundedToWallet?: number;
   subscriptionId?: string; // đơn tạo tự động từ mua định kỳ
   invoice?: Invoice; // yêu cầu xuất hóa đơn VAT
   shopRated?: boolean;
+  payCode?: string; // nội dung chuyển khoản, chung cho các đơn cùng lần đặt
+  paidAt?: number; // đã trả trước (ví, chuyển khoản); COD luôn trống
+  platformDiscount?: number; // phần giảm do sàn chịu (chỉ có ở dữ liệu mẫu)
+  settledAt?: number; // đã đối soát với shop (chỉ có ở dữ liệu mẫu)
 };
+
+export type BankAccount = { bin: string; name: string; account: string; holder: string };
+
+/** Cài đặt chung của sàn (bảng app_settings trên máy chủ). */
+export type Settings = {
+  freeshipThreshold: number;
+  maxCoinPercent: number;
+  orderCoinPercent: number;
+  checkinRewards: number[];
+  referralReward: number;
+  subscriptionDiscount: number;
+  commissionPercent: number;
+  returnDays: number;
+  payoutMin: number;
+  bankExpireHours: number;
+  spinEnabled: boolean;
+  bank: BankAccount | null; // null: chưa nhận chuyển khoản
+};
+
+export type ShopEntry = { id: string; amount: number; reason: string; at: number; orderId?: string };
+/** Tiền của một shop: `balance` rút được, `pending` chờ hết hạn trả hàng. */
+export type ShopFinance = { balance: number; pending: number; entries: ShopEntry[] };
+export type PayoutRequest = { id: string; shopId?: string; amount: number; bank: BankAccount; status: 'pending' | 'paid' | 'rejected'; note?: string; at: number; name: string };
+export type PendingPayment = { code: string; due: number; at: number; name: string };
 
 export type PaymentMethod = 'cod' | 'wallet' | 'vnpay' | 'momo' | 'zalopay' | 'bank';
 

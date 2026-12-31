@@ -6,7 +6,7 @@ import { Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 
 
 import { isRemote } from '../backend/client';
 import { Button, Empty } from '../components/ui';
-import { REFERRAL_REWARD, referralCodeOf, useStore } from '../store/AppStore';
+import { referralCodeOf, useStore } from '../store/AppStore';
 import { colors, fonts, themed } from '../theme';
 import { formatDate, vnd } from '../utils/format';
 
@@ -14,6 +14,7 @@ const DEMO_FRIENDS = ['Minh Anh', 'Quốc Bảo', 'Thu Hà', 'Gia Huy', 'Ngọc 
 
 export default function ReferralScreen() {
   const { state, dispatch, callServer } = useStore();
+  const reward = state.settings.referralReward;
   const [input, setInput] = useState('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -23,8 +24,8 @@ export default function ReferralScreen() {
 
   const code = referralCodeOf(state.user);
   const hasOrdered = state.orders.length > 0;
-  const earned = state.invited.length * REFERRAL_REWARD + (state.referralRewarded ? REFERRAL_REWARD : 0);
-  const message = `Mua nông sản sạch trên VHFresh! Nhập mã ${code} khi đăng ký để nhận ${REFERRAL_REWARD.toLocaleString('vi-VN')} Xu cho đơn đầu tiên 🌱`;
+  const earned = state.invited.length * reward + (state.referralRewarded ? reward : 0);
+  const message = `Mua nông sản sạch trên VHFresh! Nhập mã ${code} khi đăng ký để nhận ${reward.toLocaleString('vi-VN')} Xu cho đơn đầu tiên 🌱`;
 
   const apply = () => {
     const c = input.trim().toUpperCase();
@@ -39,7 +40,7 @@ export default function ReferralScreen() {
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingBottom: 24 }}>
       <View style={styles.hero}>
         <Ionicons name="gift" size={36} color={colors.honey} />
-        <Text style={styles.heroTitle}>Mời bạn, cùng nhận {REFERRAL_REWARD.toLocaleString('vi-VN')} Xu</Text>
+        <Text style={styles.heroTitle}>Mời bạn, cùng nhận {reward.toLocaleString('vi-VN')} Xu</Text>
         <Text style={styles.heroSub}>Bạn bè nhập mã của bạn và nhận hàng đơn đầu tiên: cả hai cùng nhận Xu, dùng để giảm giá khi thanh toán (1 Xu = 1đ).</Text>
         <View style={styles.codeBox}>
           <Text style={styles.code}>{code}</Text>
@@ -68,7 +69,7 @@ export default function ReferralScreen() {
         {state.referredBy ? (
           <Text style={styles.muted}>
             Đã nhập mã <Text style={{ fontFamily: fonts.semibold, color: colors.ink }}>{state.referredBy}</Text>.{' '}
-            {state.referralRewarded ? `Bạn đã nhận ${REFERRAL_REWARD.toLocaleString('vi-VN')} Xu.` : 'Bạn sẽ nhận Xu khi nhận hàng đơn đầu tiên.'}
+            {state.referralRewarded ? `Bạn đã nhận ${reward.toLocaleString('vi-VN')} Xu.` : 'Bạn sẽ nhận Xu khi nhận hàng đơn đầu tiên.'}
           </Text>
         ) : hasOrdered ? (
           <Text style={styles.muted}>Mã giới thiệu chỉ áp dụng cho tài khoản chưa đặt đơn nào.</Text>
@@ -102,7 +103,7 @@ export default function ReferralScreen() {
               <Text style={styles.name}>{f.name}</Text>
               <Text style={styles.muted}>Đặt đơn đầu tiên · {formatDate(f.at)}</Text>
             </View>
-            <Text style={styles.reward}>+{REFERRAL_REWARD.toLocaleString('vi-VN')} Xu</Text>
+            <Text style={styles.reward}>+{reward.toLocaleString('vi-VN')} Xu</Text>
           </View>
         ))}
         {isRemote ? null : (
